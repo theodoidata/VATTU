@@ -29,4 +29,16 @@ const left2 = Number((await db.query(`select coalesce(sum(qty),0) s from stock_l
 if (left !== 3 || left2 !== 0) fail(`gỡ sai: còn ${left} / ${left2} (phải 3 / 0)`);
 await db.exec(read('../supabase/fix_remove_excel_opening.sql')); // chạy lần 2 không làm gì
 if (Number((await db.query(`select coalesce(sum(qty),0) s from stock_lots where item_id=${it[0]} and branch_id=1`)).rows[0].s) !== 3) fail('chạy lần 2 bị trừ thêm');
+// 4) Bước 2: hàng đã xuất lấy vào số Excel → trừ tiếp ở lô khác, còn thiếu thì báo kiểm kê
+const x = (await db.query('select id from items order by id offset 5 limit 1')).rows[0].id;
+await db.exec(`delete from app.flags where key in ('excel_opening_removed','excel_opening_removed_2');
+  select app.add_stock(3::smallint, ${x}, null, null, 10, 'adjust', app.today(), 'Tồn đầu kỳ từ file Excel', null, null);
+  select app.add_stock(3::smallint, ${x}, 'A', '2030-01-01', 5, 'receipt', app.today(), 'Phiếu nhập thật', null, null);
+  select app.take_stock(3::smallint, ${x}, 8, 'usage', app.today(), 'Xuất dùng', null, null,
+    (select id from stock_lots where branch_id=3 and item_id=${x} and lot_no=''), true);`);
+await db.exec(read('../supabase/fix_remove_excel_opening.sql'));
+await db.exec(read('../supabase/fix_remove_excel_opening_2.sql'));
+const q3 = Number((await db.query(`select coalesce(sum(qty),0) s from stock_lots where item_id=${x} and branch_id=3`)).rows[0].s);
+const rep = (await db.query('select * from _go_ton2')).rows.find(r => r.vat_tu);
+if (q3 !== 0 || Number(rep.chua_go_duoc) !== 3) fail(`bước 2 sai: tồn ${q3}, chưa gỡ ${rep?.chua_go_duoc}`);
 console.log('reset + chạy lại setup + gỡ tồn Excel: đạt');
