@@ -422,7 +422,8 @@ export function ItemQtyInput({ itemId, unit, value, onChange, bad, max, showUnit
   if (hasPack(u)) return <QtyInput value={value} onChange={onChange} unit={u} bad={bad} max={max} />;
   const box = <input className="input sm num" type="number" min={0} max={max} step="any" value={value} onChange={e => onChange(e.target.value)}
     style={{ width: 80, textAlign: 'right', ...(bad ? { borderColor: 'var(--td-danger)' } : {}) }} />;
-  return showUnit ? <span className="nowrap">{box} <span className="muted small">{u?.unit ?? unit ?? ''}</span></span> : box;
+  // Ô số + đơn vị có độ rộng cố định để các dòng thẳng hàng
+  return showUnit ? <div className="qty-cell">{box}<span className="muted small">{u?.unit ?? unit ?? ''}</span></div> : box;
 }
 
 /** Ô "Đơn vị" của một dòng phiếu: luôn hiện sẵn ô (chưa chọn vật tư thì để trống).
