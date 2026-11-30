@@ -147,9 +147,15 @@ sql.push('insert into item_groups (code, name, sort_order) values\n' +
 sql.push('insert into items (code, name, group_id, unit, note)\nselect v.code, v.name, g.id, v.unit, v.note from (values\n' +
   items.map(it => `  (${q(it.code)}, ${q(it.name)}, ${q(it.g)}, ${q(it.unit)}, ${q(it.note)})`).join(',\n') +
   '\n) as v(code, name, gcode, unit, note)\njoin item_groups g on g.code = v.gcode\non conflict (code) do nothing;\n');
-sql.push(`do $$
+sql.push(`-- Cờ đánh dấu "đã nạp tồn đầu kỳ" (nằm trong schema app, không bị xóa khi đưa dữ liệu về 0)
+create table if not exists app.flags (key text primary key, at timestamptz not null default now());
+
+do $$
 declare r record;
 begin
+  -- Tồn đầu kỳ từ Excel chỉ nạp ĐÚNG 1 LẦN trong đời database (kể cả sau khi xóa dữ liệu về 0 cũng không nạp lại)
+  if exists (select 1 from app.flags where key = 'excel_opening_stock') then return; end if;
+  insert into app.flags (key) values ('excel_opening_stock');
   if exists (select 1 from movements where reason = 'Tồn đầu kỳ từ file Excel') then return; end if;
   for r in
     select i.id as item_id, v.b::smallint as b, v.qty::numeric as qty

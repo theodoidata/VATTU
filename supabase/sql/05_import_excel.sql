@@ -854,9 +854,15 @@ select v.code, v.name, g.id, v.unit, v.note from (values
 join item_groups g on g.code = v.gcode
 on conflict (code) do nothing;
 
+-- Cờ đánh dấu "đã nạp tồn đầu kỳ" (nằm trong schema app, không bị xóa khi đưa dữ liệu về 0)
+create table if not exists app.flags (key text primary key, at timestamptz not null default now());
+
 do $$
 declare r record;
 begin
+  -- Tồn đầu kỳ từ Excel chỉ nạp ĐÚNG 1 LẦN trong đời database (kể cả sau khi xóa dữ liệu về 0 cũng không nạp lại)
+  if exists (select 1 from app.flags where key = 'excel_opening_stock') then return; end if;
+  insert into app.flags (key) values ('excel_opening_stock');
   if exists (select 1 from movements where reason = 'Tồn đầu kỳ từ file Excel') then return; end if;
   for r in
     select i.id as item_id, v.b::smallint as b, v.qty::numeric as qty
