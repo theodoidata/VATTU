@@ -162,8 +162,12 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
   const cell = (itemId: number | null, b: number) => (itemId ? mx.get(itemId)?.by_branch[String(b)] : undefined) ?? { qty: 0, usable: 0, min: 0 };
 
   // Tự chọn chi nhánh cấp cho từng dòng: đủ hàng và còn dư nhiều nhất sau khi cấp (dòng người dùng tự chọn thì giữ nguyên)
+  // Mặc định xin từ Kho tổng (kho phân phối của BGĐ); muốn xin chi nhánh khác thì chọn lại
+  const khoTong = others.find(b => /^kho tổng/i.test(b.name))?.id ?? null;
   const bestFor = (l: Line): number | null => {
-    if (!l.item_id || !matrix.data) return null;
+    if (!l.item_id) return null;
+    if (khoTong) return khoTong;
+    if (!matrix.data) return null;
     const need = Number(l.qty) || 0;
     const scored = others.map(b => { const c = cell(l.item_id, b.id); return { id: b.id, usable: Number(c.usable), spare: Number(c.usable) - Number(c.min) }; })
       .filter(x => x.usable > 0)
@@ -171,7 +175,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
     return scored[0]?.id ?? null;
   };
   useEffect(() => {
-    if (!matrix.data) return;
+    if (!matrix.data && !khoTong) return;
     setLines(ls => { let changed = false; const n = ls.map(l => { if (l.manual) return l; const b = bestFor(l); if (b === l.src) return l; changed = true; return { ...l, src: b }; }); return changed ? n : ls; });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matrix.data, lines.map(l => `${l.item_id}:${l.qty}`).join('|')]);
@@ -205,7 +209,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
   if (isMobile) {
     const addLine = () => setLines(ls => [...ls, { key: seq++, item_id: null, qty: '', src: null, manual: false }]);
     const srcOptions = (l: Line) => others.map(b => ({ b, u: Number(cell(l.item_id, b.id).usable) }))
-      .sort((x, y) => y.u - x.u);
+      .sort((x, y) => Number(y.b.id === khoTong) - Number(x.b.id === khoTong) || y.u - x.u); // Kho tổng luôn đứng đầu
     const title = ['', 'Chọn vật tư cần xin', 'Xin từ chi nhánh nào', 'Xác nhận gửi'][step];
     return (
       <Modal title={<span className="guide-title"><small>XIN HÀNG VỀ {nameOf(branchId).toUpperCase()} · BƯỚC {step}/3</small>{title}</span>} onClose={onClose} footer={<>
@@ -317,7 +321,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
       </table></div>
       <button className="btn btn-sm" style={{ marginTop: 8 }} onClick={() => setLines(ls => [...ls, { key: seq++, item_id: null, qty: '', src: null, manual: false }])}><Plus size={14} /> Thêm vật tư</button>
       {canViewAll && <p className="muted small" style={{ marginBottom: 0 }}><Lightbulb size={13} style={{ verticalAlign: -2 }} /> Số trong bảng là lượng <b>còn dùng được</b> ở từng chi nhánh (0 = hết hàng), <b style={{ color: 'var(--td-success)' }}>xanh</b> là đủ số lượng cần.
-        Hệ thống tự chọn chi nhánh đủ hàng và còn dư nhiều nhất; bấm vào ô số của chi nhánh khác để đổi. Vật tư xin từ nhiều chi nhánh sẽ tự tách thành nhiều phiếu.</p>}
+        Mặc định xin từ <b>Kho tổng</b>; muốn xin chi nhánh khác thì bấm vào ô số của chi nhánh đó hoặc chọn lại ở cột "Xin từ chi nhánh". Vật tư xin từ nhiều chi nhánh sẽ tự tách thành nhiều phiếu.</p>}
       <div style={{ marginTop: 12 }}>
         <Field label="Ghi chú / lý do"><input className="input" value={note} onChange={e => setNote(e.target.value)} placeholder="VD: cần gấp cho ca implant thứ 7" /></Field>
       </div>
