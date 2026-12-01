@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Save, UserCog, Info } from 'lucide-react';
+import { Plus, Save, UserCog, Info, EyeOff, Eye, Pencil } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, Empty, Field, Loading, Modal, PageHeader, Switch, useAction, useRpc, usePaged } from '../components/ui';
 import { norm } from '../lib/format';
@@ -12,7 +12,7 @@ type UserRow = Profile & { override_count: number };
 
 export default function AdminPage() {
   const { has } = useApp();
-  const [tab, setTab] = useState<'users' | 'perms'>(has('admin_users') ? 'users' : 'perms');
+  const [tab, setTab] = useState<'users' | 'perms' | 'branches'>(has('admin_users') ? 'users' : 'perms');
   return (
     <>
       <PageHeader title="Nhân sự & Phân quyền" description="Gán Bộ phận / Vị trí và chi nhánh cho từng nhân viên; bật / tắt quyền theo vị trí hoặc riêng từng người." />
@@ -20,8 +20,9 @@ export default function AdminPage() {
         <div className="tabs">
           {has('admin_users') && <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}>Nhân sự</button>}
           {has('admin_permissions') && <button className={tab === 'perms' ? 'active' : ''} onClick={() => setTab('perms')}>Phân quyền theo Bộ phận / Vị trí</button>}
+          {has('admin_permissions') && <button className={tab === 'branches' ? 'active' : ''} onClick={() => setTab('branches')}>Chi nhánh</button>}
         </div>
-        {tab === 'users' ? <Users /> : <DeptPerms />}
+        {tab === 'users' ? <Users /> : tab === 'branches' ? <Branches /> : <DeptPerms />}
       </section>
     </>
   );
@@ -60,6 +61,47 @@ function Users() {
       )}
       {editing && <UserModal u={editing} depts={depts} branches={branches} onClose={() => setEditing(null)} />}
       {permUser && <UserPermModal u={permUser} onClose={() => setPermUser(null)} />}
+    </>
+  );
+}
+
+type BranchRow = { id: number; code: string; name: string; sort_order: number; active: boolean; stock_items: number; user_count: number; open_transfers: number };
+
+/** Đổi tên / ẩn / hiện lại chi nhánh. Ẩn không xóa phiếu cũ — báo cáo, lịch sử vẫn giữ nguyên. */
+function Branches() {
+  const list = useRpc<BranchRow[]>('admin_list_branches');
+  const { reloadSession } = useApp();
+  const { run, busy } = useAction();
+  const [edit, setEdit] = useState<BranchRow | null>(null);
+  const [name, setName] = useState('');
+  const save = async (b: BranchRow, patch: { name?: string; active?: boolean }, msg: string) => {
+    if (await run('admin_save_branch', { id: b.id, name: patch.name ?? b.name, active: patch.active ?? b.active }, msg)) {
+      setEdit(null); list.reload(); await reloadSession();
+    }
+  };
+  return (
+    <>
+      <div className="notice"><Info size={14} style={{ verticalAlign: -2 }} /> <b>Ẩn chi nhánh</b> để nó không còn hiện trong ô chọn chi nhánh, tồn kho, điều chuyển. Phiếu cũ và báo cáo vẫn giữ nguyên, có thể <b>Hiện lại</b> bất cứ lúc nào. Chỉ ẩn được khi chi nhánh đã hết tồn, không còn nhân viên và không còn phiếu điều chuyển dở.</div>
+      {list.loading ? <Loading /> : list.error ? <div className="notice danger">{list.error}</div> : (
+        <div className="table-wrap cards-sm"><table className="data">
+          <thead><tr><th>Chi nhánh</th><th className="num">Vật tư còn tồn</th><th className="num">Nhân viên</th><th className="num">Điều chuyển dở</th><th>Trạng thái</th><th /></tr></thead>
+          <tbody>{(list.data ?? []).map(b => (
+            <tr key={b.id} style={b.active ? undefined : { opacity: .6 }}>
+              <td><span className="item-name">{b.name}</span> <span className="item-code">{b.code}</span></td>
+              <td className="num">{b.stock_items}</td><td className="num">{b.user_count}</td><td className="num">{b.open_transfers}</td>
+              <td>{b.active ? <Badge tone="success">Đang dùng</Badge> : <Badge>Đã ẩn</Badge>}</td>
+              <td className="nowrap"><button className="btn btn-sm" onClick={() => { setEdit(b); setName(b.name); }}><Pencil size={13} /> Đổi tên</button>{' '}
+                {b.code !== 'KT' && (b.active
+                  ? <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => { if (confirm(`Ẩn chi nhánh ${b.name}?`)) save(b, { active: false }, `Đã ẩn ${b.name}`); }}><EyeOff size={13} /> Ẩn</button>
+                  : <button className="btn btn-sm" disabled={busy} onClick={() => save(b, { active: true }, `Đã hiện lại ${b.name}`)}><Eye size={13} /> Hiện lại</button>)}</td>
+            </tr>))}</tbody>
+        </table></div>
+      )}
+      {edit && <Modal title={`Đổi tên chi nhánh ${edit.name}`} size="narrow" onClose={() => setEdit(null)} footer={<>
+        <button className="btn" onClick={() => setEdit(null)}>Đóng</button>
+        <button className="btn btn-primary" disabled={busy || !name.trim() || name.trim() === edit.name} onClick={() => save(edit, { name: name.trim() }, 'Đã đổi tên chi nhánh')}>Lưu</button></>}>
+        <Field label="Tên chi nhánh"><input className="input" autoFocus value={name} onChange={e => setName(e.target.value)} /></Field>
+      </Modal>}
     </>
   );
 }

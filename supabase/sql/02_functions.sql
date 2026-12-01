@@ -383,7 +383,7 @@ begin
              'min', coalesce(s.min_qty, i.default_min_qty), 'nearest_expiry', x.nearest)
            order by b.sort_order), '[]'::jsonb)
       from branches b
-      join items i on i.id = v_item
+      join items i on i.id = v_item and b.active
       left join item_branch_settings s on s.item_id = i.id and s.branch_id = b.id
       left join lateral (
         select sum(l.qty) as qty,
@@ -624,6 +624,57 @@ begin
   update item_groups set name = v_name where id = v_id;
   if not found then raise exception 'Không tìm thấy nhóm.'; end if;
   return (select to_jsonb(g) from item_groups g where id = v_id);
+end $$;
+
+-- Chi nhánh: BGĐ (quyền Phân quyền) đổi tên / ẩn / hiện lại chi nhánh. Ẩn không xóa dữ liệu cũ.
+create or replace function public.admin_list_branches(p jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = public, app as $$
+begin
+  perform app.me();
+  perform app.require('admin_permissions');
+  return (select coalesce(jsonb_agg(jsonb_build_object(
+      'id', b.id, 'code', b.code, 'name', b.name, 'sort_order', b.sort_order, 'active', b.active,
+      'stock_items', (select count(distinct l.item_id) from stock_lots l where l.branch_id = b.id and l.qty > 0),
+      'user_count', (select count(*) from profiles pr where pr.branch_id = b.id and pr.active),
+      'open_transfers', (select count(*) from transfers t where (t.from_branch_id = b.id or t.to_branch_id = b.id)
+                            and t.status in ('pending', 'approved', 'shipped')))
+    order by b.sort_order, b.id), '[]'::jsonb) from branches b);
+end $$;
+
+create or replace function public.admin_save_branch(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, app as $$
+declare
+  v_id     smallint := nullif(p->>'id', '')::smallint;
+  v_name   text := nullif(trim(coalesce(p->>'name', '')), '');
+  v_active boolean := coalesce((p->>'active')::boolean, true);
+  b        branches%rowtype;
+  v_n      int;
+begin
+  perform app.me();
+  perform app.require('admin_permissions');
+  select * into b from branches where id = v_id for update;
+  if not found then raise exception 'Không tìm thấy chi nhánh.'; end if;
+  if v_name is null then raise exception 'Tên chi nhánh không được để trống.'; end if;
+  if exists (select 1 from branches where lower(name) = lower(v_name) and id <> v_id) then
+    raise exception 'Đã có chi nhánh tên “%”.', v_name;
+  end if;
+  if b.active and not v_active then
+    if b.code = 'KT' then raise exception 'Không ẩn được Kho tổng.'; end if;
+    select count(distinct item_id) into v_n from stock_lots where branch_id = v_id and qty > 0;
+    if v_n > 0 then
+      raise exception 'Chi nhánh % còn tồn % vật tư. Hãy chuyển hết hàng đi hoặc kiểm kê về 0 rồi mới ẩn.', b.name, v_n;
+    end if;
+    select count(*) into v_n from profiles where branch_id = v_id and active;
+    if v_n > 0 then
+      raise exception 'Còn % nhân viên đang gắn với chi nhánh %. Hãy đổi chi nhánh cho họ trước (tab Nhân sự).', v_n, b.name;
+    end if;
+    if exists (select 1 from transfers where (from_branch_id = v_id or to_branch_id = v_id)
+                 and status in ('pending', 'approved', 'shipped')) then
+      raise exception 'Chi nhánh % còn phiếu điều chuyển chưa xong. Hãy xử lý xong trước khi ẩn.', b.name;
+    end if;
+  end if;
+  update branches set name = v_name, active = v_active where id = v_id;
+  return (select to_jsonb(x) from branches x where id = v_id);
 end $$;
 
 -- Tách đơn vị lẻ: vật tư đang tính theo 1 đơn vị (vd "hộp") → đặt 1 hộp = N đơn vị nhỏ (vd "sợi").

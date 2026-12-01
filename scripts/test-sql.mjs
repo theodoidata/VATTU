@@ -285,6 +285,21 @@ await ok('Danh mục + tồn tối thiểu riêng chi nhánh', async () => {
   const s = (await call(U(2), 'get_stock')).find(x => x.id === r.id); assert(Number(s.min_qty) === 9 && s.min_is_custom);
 });
 await err('QL Hạ Long không đặt tối thiểu cho Mạo Khê', () => call(U(2), 'save_min_qty', { item_id: 1, branch_id: 8, min_qty: 1 }), 'chi nhánh của mình');
+await err('Không ẩn được chi nhánh còn tồn', () => call(U(1), 'admin_save_branch', { id: 5, name: 'Hạ Long', active: false }), 'còn tồn');
+await err('Kho Hạ Long không quản lý chi nhánh', () => call(U(3), 'admin_list_branches'), '');
+await ok('BGĐ đổi tên + ẩn chi nhánh trống rồi hiện lại', async () => {
+  await db.query("insert into branches (id, code, name, sort_order) values (99, 'TT', 'Chi nhánh thử', 99)");
+  const list = await call(U(1), 'admin_list_branches');
+  const b = list.find(x => x.code !== 'KT' && Number(x.stock_items) === 0 && Number(x.user_count) === 0 && Number(x.open_transfers) === 0);
+  assert(b, 'không có chi nhánh trống để thử');
+  const n = (await call(U(1), 'get_session')).branches.length;
+  await call(U(1), 'admin_save_branch', { id: b.id, name: b.name + ' cũ', active: false });
+  const s = await call(U(1), 'get_session'); assert(s.branches.length === n - 1 && !s.branches.some(x => x.id === b.id), 'vẫn hiện');
+  const m = await call(U(1), 'get_item_branches', { item_id: 1 });
+  assert(!JSON.stringify(m).includes(b.name + ' cũ'), 'chi tiết vật tư vẫn có');
+  await call(U(1), 'admin_save_branch', { id: b.id, name: b.name, active: true });
+  assert((await call(U(1), 'get_session')).branches.length === n);
+});
 await ok('Không có tồn âm', async () => assert(Number((await db.query('select count(*) c from stock_lots where qty<0')).rows[0].c) === 0));
 await ok('Sổ kho khớp tồn từng lô', async () => {
   const bal = (await db.query(`select count(*) c from (select l.id from stock_lots l left join movements m on m.lot_id=l.id
