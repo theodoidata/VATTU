@@ -93,8 +93,7 @@ function LinesEditor({ lines, setLines, date, allowNew }: { lines: Line[]; setLi
         );
       })}</tbody>
     </table></div>
-    {allowNew && <p className="muted small" style={{ margin: '6px 0 0' }}>Vật tư <b>chưa có trong danh mục</b>: gõ tên rồi chọn <b>“+ Thêm vật tư mới”</b>, chọn đơn vị — khi lưu phiếu sẽ tự tạo trong Danh mục và cộng tồn kho.</p>}
-    {canUnit && <p className="muted small" style={{ margin: '6px 0 0' }}>Ô <b>Đơn vị</b>: chọn hoặc gõ đơn vị đúng (hộp, gói, sợi, cái…) rồi bấm ra ngoài. Đơn vị được sửa luôn trong danh mục, số lượng tồn giữ nguyên.</p>}
+
   </>);
 }
 
