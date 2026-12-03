@@ -334,17 +334,20 @@ type PushLine = { key: number; item_id: number | null; qty: string };
 /** Chi nhánh đang xem (B) chủ động cấp hàng cho chi nhánh khác: trừ kho ngay, bên nhận chỉ cần xác nhận */
 function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
   const { branchId, branches } = useApp();
-  const stock = useRpc<StockRow[]>('get_stock', { branch_id: branchId });
+  // Lấy cả danh mục: vật tư hết hàng vẫn tìm thấy (hiện "hết hàng"), chỉ không gửi được
+  const stock = useRpc<StockRow[]>('get_stock', { branch_id: branchId, all: true });
   const [to, setTo] = useState<number | ''>('');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<PushLine[]>([{ key: seq++, item_id: null, qty: '' }]);
   const { run, busy } = useAction();
   const others = branches.filter(b => b.id !== branchId);
   const byId = useMemo(() => new Map((stock.data ?? []).map(r => [r.id, r])), [stock.data]);
-  const pickItems = useMemo(() => (stock.data ?? []).filter(r => Number(r.usable_qty) > 0).map(r => ({
-    id: r.id, code: r.code, name: r.name, unit: r.unit, group_name: r.group_name,
-    extra: <span>còn {fmtUnits(r.usable_qty, r)}</span>,
-  })), [stock.data]);
+  const pickItems = useMemo(() => [...(stock.data ?? [])]
+    .sort((a, b) => Number(Number(b.usable_qty) > 0) - Number(Number(a.usable_qty) > 0))
+    .map(r => ({
+      id: r.id, code: r.code, name: r.name, unit: r.unit, group_name: r.group_name,
+      extra: Number(r.usable_qty) > 0 ? <span>còn {fmtUnits(r.usable_qty, r)}</span> : <span style={{ color: 'var(--td-danger, #dc2626)' }}>hết hàng</span>,
+    })), [stock.data]);
   const set = (key: number, patch: Partial<PushLine>) => setLines(ls => ls.map(l => (l.key === key ? { ...l, ...patch } : l)));
   const valid = lines.filter(l => l.item_id && Number(l.qty) > 0);
   const over = valid.filter(l => Number(l.qty) > Number(byId.get(l.item_id!)?.usable_qty ?? 0));
@@ -356,7 +359,7 @@ function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id
       `Đã gửi hàng, kho ${fromName} đã được trừ`);
     if (r) onCreated(r.id);
   }
-  const emptyText = `${fromName} chưa có vật tư nào còn hàng để cấp`;
+  const emptyText = 'Không tìm thấy vật tư trong danh mục';
   if (isMobile) return (
     <Modal onClose={onClose} title={<span className="guide-title"><small>{(fromName ?? '').toUpperCase()} CẤP HÀNG ĐI · BƯỚC {step}/2</small>{step === 1 ? 'Gửi đến & vật tư' : 'Xác nhận gửi hàng'}</span>}
       footer={<>
@@ -386,7 +389,7 @@ function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id
                   : <span className="wiz-qty"><input className="input sm num" disabled placeholder="SL" aria-label="Số lượng" /><span className="qp-u" /></span>}
                 <button className="btn btn-ghost btn-sm icon-only" aria-label="Xóa dòng" onClick={() => setLines(ls => ls.length > 1 ? ls.filter(x => x.key !== l.key) : [{ key: seq++, item_id: null, qty: '' }])}><Trash2 size={15} /></button>
               </div>
-              {r && <span className={`small ${bad ? 'text-danger' : 'muted'}`}>{bad ? 'Vượt tồn — ' : ''}còn {fmtUnits(r.usable_qty, r)}</span>}
+              {r && <span className={`small ${bad ? 'text-danger' : 'muted'}`}>{Number(r.usable_qty) > 0 ? <>{bad ? 'Vượt tồn — ' : ''}còn {fmtUnits(r.usable_qty, r)}</> : 'Hết hàng — cần nhập kho trước'}</span>}
             </div>
           );
         })}
@@ -428,7 +431,7 @@ function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id
                 <td><ItemPicker items={pickItems} value={l.item_id} emptyText={emptyText} onChange={id => set(l.key, { item_id: id })} exclude={lines.filter(x => x.key !== l.key).map(x => x.item_id!).filter(Boolean)} /></td>
                 <td className="num"><ItemQtyInput itemId={l.item_id} unit={r?.unit} value={l.qty} onChange={v => set(l.key, { qty: v })} bad={Boolean(bad)} /></td>
                 <td><UnitCell itemId={l.item_id} unit={r?.unit} /></td>
-                <td className="num">{r ? <span className={bad ? 'text-danger' : ''}>{fmtUnits(r.usable_qty, r)}</span> : ''}</td>
+                <td className="num">{r ? (Number(r.usable_qty) > 0 ? <span className={bad ? 'text-danger' : ''}>{fmtUnits(r.usable_qty, r)}</span> : <span className="text-danger">Hết hàng</span>) : ''}</td>
                 <td><button className="btn btn-ghost btn-sm icon-only" onClick={() => setLines(ls => ls.length > 1 ? ls.filter(x => x.key !== l.key) : [{ key: seq++, item_id: null, qty: '' }])} aria-label="Xóa dòng"><Trash2 size={15} /></button></td>
               </tr>
             );
