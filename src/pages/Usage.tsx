@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Plus, Trash2, Save, Ban, Clock, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useApp } from '../lib/app-context';
-import { Badge, Empty, Field, ItemPicker, Loading, Modal, PageHeader, QtyInput, ReasonModal, UnitCell, readDraft, useAction, useFormDraft, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
+import { Badge, Empty, Field, ItemPicker, Loading, Modal, PageHeader, QtyInput, ReasonModal, DeleteDocButton, UnitCell, readDraft, useAction, useFormDraft, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
 import { USAGE_REASONS, addDays, fmtDate, fmtDateTime, fmtUnits } from '../lib/format';
 import type { StockRow, UsageDoc } from '../lib/types';
 
@@ -121,7 +121,8 @@ export default function UsagePage() {
               <div className="wiz-card-head"><div><b>{fmtDate(d.usage_date)}</b> <span className="item-code">#{d.id}{d.note ? ' · ' + d.note : ''}</span>
                 <div className="small muted">{d.created_by_name} · {fmtDateTime(d.created_at)}</div></div>
                 {!d.voided_at && has('inv_usage_void') && canAct(d.branch_id) && (d.created_date === today || has('inv_all_branches')) &&
-                  <button className="btn btn-danger btn-sm" onClick={() => setVoiding(d)}><Ban size={14} /> Hủy</button>}</div>
+                  <button className="btn btn-danger btn-sm" onClick={() => setVoiding(d)}><Ban size={14} /> Hủy</button>}
+                <DeleteDocButton type="usage" id={d.id} label={`phiếu xuất #${d.id}`} small iconOnly /></div>
               {d.voided_at && <div><Badge tone="danger">Đã hủy: {d.void_reason}</Badge></div>}
               <div style={{ display: 'grid', gap: 4 }}>{d.lines.map(ln => (
                 <div key={ln.id} className="row small" style={{ justifyContent: 'space-between', flexWrap: 'nowrap', textDecoration: d.voided_at ? 'line-through' : undefined }}>
@@ -141,7 +142,8 @@ export default function UsagePage() {
                 {i === 0 && <td rowSpan={d.lines.length} className="small">{d.created_by_name}<div className="item-code">{fmtDateTime(d.created_at)}</div>
                   {d.voided_at && <div style={{ textDecoration: 'none' }}><Badge tone="danger">Đã hủy: {d.void_reason}</Badge></div>}</td>}
                 {i === 0 && <td rowSpan={d.lines.length}>{!d.voided_at && has('inv_usage_void') && canAct(d.branch_id) && (d.created_date === today || has('inv_all_branches')) &&
-                  <button className="btn btn-danger btn-sm" onClick={() => setVoiding(d)}><Ban size={14} /> Hủy phiếu</button>}</td>}
+                  <button className="btn btn-danger btn-sm" onClick={() => setVoiding(d)}><Ban size={14} /> Hủy phiếu</button>}
+                  <div style={{ marginTop: 4 }}><DeleteDocButton type="usage" id={d.id} label={`phiếu xuất #${d.id}`} small /></div></td>}
               </tr>
             )))}</tbody>
           </table></div>{pg.pager}</>

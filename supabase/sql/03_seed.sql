@@ -25,6 +25,7 @@ insert into permissions (key, group_name, label, description, sort_order) values
   ('inv_usage_void',        'Xuất dùng',   'Hủy phiếu xuất trong ngày', 'Hoàn lại tồn khi ghi nhầm.', 21),
   ('inv_receipt_create',    'Nhập kho',    'Nhập kho (nhập tay)', 'Tạm thời chi nhánh tự nhập; sau này Kế toán nhập và phân bổ.', 30),
   ('inv_receipt_edit',      'Nhập kho',    'Sửa / xóa phiếu nhập đã lưu', 'Dành cho BGĐ / Kế toán: sửa số lượng, lô, hạn dùng, bỏ dòng hoặc xóa cả phiếu nhập nhầm; tồn kho tự điều chỉnh theo chênh lệch.', 31),
+  ('inv_doc_delete',        'Quản trị',    'Xóa hẳn phiếu đã lập', 'Xóa phiếu xuất dùng / điều chuyển / kiểm kê / nhập kho ở mọi trạng thái; tồn kho tự trả lại như trước khi lập phiếu. Mặc định chỉ BGĐ.', 79),
   ('inv_transfer_request',  'Điều chuyển', 'Tạo / hủy yêu cầu điều chuyển', 'Chi nhánh thiếu hàng (A) xin hàng từ chi nhánh khác (B).', 40),
   ('inv_transfer_approve',  'Điều chuyển', 'Duyệt / từ chối yêu cầu (bên cấp hàng)', 'Chi nhánh B quyết định số lượng đồng ý cấp.', 41),
   ('inv_transfer_ship',     'Điều chuyển', 'Xác nhận đã gửi hàng', 'Trừ kho chi nhánh B.', 42),

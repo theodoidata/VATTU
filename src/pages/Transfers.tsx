@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Send, Check, X, PackageCheck, Truck, Lightbulb, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useApp, type AppCtx } from '../lib/app-context';
-import { Badge, Empty, Field, ItemPicker, ItemQtyInput, Loading, UnitCell, useIsMobile, Modal, PageHeader, ReasonModal, useAction, useRpc, usePaged, useUnits } from '../components/ui';
+import { Badge, Empty, Field, ItemPicker, ItemQtyInput, Loading, UnitCell, useIsMobile, Modal, PageHeader, ReasonModal, DeleteDocButton, useAction, useRpc, usePaged, useUnits } from '../components/ui';
 import { TRANSFER_STATUS, fmtDate, fmtDateTime, fmtQty, fmtUnits, hasPack } from '../lib/format';
 import type { Item, MatrixRow, StockRow, Transfer, TransferLine } from '../lib/types';
 import { handoff } from '../lib/handoff';
@@ -513,6 +513,7 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
     <Modal size="wide" onClose={onClose} title={<>{t.code} <Badge tone={TRANSFER_STATUS[s].tone}>{TRANSFER_STATUS[s].label}</Badge>{t.awaiting_stock && <> <Badge tone="warning">Chờ hàng về</Badge></>}</>} footer={<>
       {(s === 'pending' || s === 'approved') && has('inv_transfer_request') && mine(t.to_branch_id) && <button className="btn btn-danger" disabled={busy} onClick={() => setAsk('cancel')}>Hủy yêu cầu</button>}
       {(s === 'pending' || s === 'approved') && has('inv_transfer_approve') && mine(t.from_branch_id) && <button className="btn btn-danger" disabled={busy} onClick={() => setAsk('reject')}><X size={16} /> Từ chối</button>}
+      <DeleteDocButton type="transfer" id={t.id} label={`phiếu ${t.code}`} onDone={onClose} />
       <span className="spacer" />
       <button className="btn" onClick={onClose}>Đóng</button>
       {s === 'pending' && has('inv_transfer_approve') && mine(t.from_branch_id) &&

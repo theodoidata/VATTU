@@ -29,7 +29,7 @@ const qty = async (b, code) => Number((await db.query(
   'select coalesce(sum(qty),0) q from stock_lots where branch_id=$1 and item_id=(select id from items where code=$2)', [b, code])).rows[0].q);
 
 await ok('get_session BGĐ có đủ quyền', async () => {
-  const s = await call(U(1), 'get_session'); assert(s.permissions.length === 21, 'perm ' + s.permissions.length); assert(s.branches.length === 11);
+  const s = await call(U(1), 'get_session'); assert(s.permissions.length === 22, 'perm ' + s.permissions.length); assert(s.branches.length === 11);
 });
 await ok('get_session kho Hạ Long', async () => {
   const s = await call(U(3), 'get_session'); assert(s.profile.branch_name === 'Hạ Long'); assert(!s.permissions.includes('inv_transfer_approve'));
@@ -299,6 +299,29 @@ await ok('BGĐ đổi tên + ẩn chi nhánh trống rồi hiện lại', async 
   assert(!JSON.stringify(m).includes(b.name + ' cũ'), 'chi tiết vật tư vẫn có');
   await call(U(1), 'admin_save_branch', { id: b.id, name: b.name, active: true });
   assert((await call(U(1), 'get_session')).branches.length === n);
+});
+await err('Kho Hạ Long không xóa được phiếu', async () => {
+  const id = (await db.query('select id from transfers limit 1')).rows[0].id;
+  return call(U(3), 'delete_doc', { type: 'transfer', id });
+}, 'Xóa hẳn phiếu');
+await ok('BGĐ xóa phiếu xuất dùng → tồn trả lại', async () => {
+  const it = (await db.query('select l.item_id, i.code from stock_lots l join items i on i.id=l.item_id where l.branch_id=5 and l.qty>=2 limit 1')).rows[0];
+  const q0 = await qty(5, it.code);
+  const u = await call(U(3), 'record_usage', { branch_id: 5, lines: [{ item_id: it.item_id, qty: 2, reason: 'Điều trị' }] });
+  assert(await qty(5, it.code) === q0 - 2, 'chưa trừ');
+  await call(U(1), 'delete_doc', { type: 'usage', id: u.id ?? u.doc_id, reason: 'thử' });
+  assert(await qty(5, it.code) === q0, 'chưa trả lại');
+  assert(Number((await db.query('select count(*) c from usage_docs where id=$1', [u.id ?? u.doc_id])).rows[0].c) === 0, 'phiếu còn');
+});
+await ok('BGĐ xóa mọi phiếu điều chuyển + kiểm kê (trạng thái bất kỳ) → sổ phiếu về 0', async () => {
+  for (const [type, table] of [['transfer', 'transfers'], ['stocktake', 'stocktakes']]) {
+    const ids = (await db.query(`select id from ${table} order by id desc`)).rows.map(r => r.id);
+    for (const id of ids) {
+      try { await call(U(1), 'delete_doc', { type, id }); } catch (e) { if (!/không xóa được/.test(e.message)) throw e; continue; }
+      const net = Number((await db.query('select coalesce(sum(qty_change),0) s from movements where doc_type=$1 and doc_id=$2', [type, id])).rows[0].s);
+      assert(net === 0, `${type} #${id} còn lệch ${net}`);
+    }
+  }
 });
 await ok('Không có tồn âm', async () => assert(Number((await db.query('select count(*) c from stock_lots where qty<0')).rows[0].c) === 0));
 await ok('Sổ kho khớp tồn từng lô', async () => {

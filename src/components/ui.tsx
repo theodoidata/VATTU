@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { X, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, Loader2, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { EXPIRY_LEVEL, STOCK_LEVEL, expiryLevel, fmtDate, fmtQty, fmtUnits, hasPack, norm, splitPack, stockLevel, type UnitInfo } from '../lib/format';
 import type { Item } from '../lib/types';
@@ -263,6 +263,28 @@ export function ReasonModal({ title, label, required = true, confirmText, tone =
       {children}
       <Field label={label}><textarea className="input" value={v} onChange={e => setV(e.target.value)} autoFocus /></Field>
     </Modal>
+  );
+}
+
+/** BGĐ (quyền "Xóa hẳn phiếu đã lập"): xóa phiếu ở mọi trạng thái, tồn kho tự trả lại như trước khi lập phiếu */
+export function DeleteDocButton({ type, id, label, onDone, small, iconOnly }: {
+  type: 'usage' | 'transfer' | 'stocktake' | 'receipt'; id: number; label: string; onDone?: () => void; small?: boolean; iconOnly?: boolean;
+}) {
+  const { has } = useApp();
+  const { run, busy } = useAction();
+  const [open, setOpen] = useState(false);
+  if (!has('inv_doc_delete')) return null;
+  return (
+    <>
+      <button className={`btn btn-danger${small ? ' btn-sm' : ''}`} disabled={busy} onClick={e => { e.stopPropagation(); setOpen(true); }} aria-label={`Xóa ${label}`}>
+        <Trash2 size={small ? 13 : 15} />{!iconOnly && ' Xóa phiếu'}</button>
+      {open && <ReasonModal title={`Xóa ${label}`} label="Lý do xóa (không bắt buộc)" required={false} confirmText="Xóa hẳn phiếu" tone="danger" busy={busy}
+        onClose={() => setOpen(false)}
+        onConfirm={async reason => { if (await run('delete_doc', { type, id, reason }, `Đã xóa ${label}, tồn kho đã trả lại như trước`)) { setOpen(false); onDone?.(); } }}>
+        <p className="small" style={{ marginTop: 0 }}>Phiếu sẽ bị <b>xóa hẳn</b> khỏi danh sách. Mọi số lượng phiếu này đã cộng / trừ trong kho sẽ được trả lại đúng lô như trước khi lập phiếu.</p>
+        <p className="small muted">Nếu hàng phiếu này đã cộng vào kho mà sau đó đã bị xuất dùng / chuyển đi thì không xóa được.</p>
+      </ReasonModal>}
+    </>
   );
 }
 

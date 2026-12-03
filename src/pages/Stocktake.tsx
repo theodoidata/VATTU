@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Plus, ArrowLeft, Save, Send, CheckCheck, Undo2, Download, Trash2, ChevronLeft, ChevronRight, ListChecks } from 'lucide-react';
 import { useApp } from '../lib/app-context';
-import { Badge, Empty, Field, ItemPicker, Loading, Modal, PageHeader, QtyInput, UnitCell, useAction, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
+import { Badge, Empty, Field, ItemPicker, Loading, Modal, PageHeader, QtyInput, DeleteDocButton, UnitCell, useAction, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
 import { fmtDate, fmtDateTime, hasPack, norm } from '../lib/format';
 import type { Item, Stocktake } from '../lib/types';
 import { exportExcel, sheet } from '../lib/excel';
@@ -133,6 +133,7 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
         description={<>{s.group_name ?? 'Toàn bộ vật tư'} · tạo {fmtDateTime(s.created_at)} bởi {s.created_by_name} <Badge tone={ST[s.status].tone}>{ST[s.status].label}</Badge></>}
         actions={<>
           <button className="btn" onClick={onBack}><ArrowLeft size={16} /> Danh sách</button>
+          <DeleteDocButton type="stocktake" id={s.id} label={`phiếu kiểm kê #${s.id}`} onDone={onBack} />
           {has('inv_report_export') && <button className="btn" onClick={doExport}><Download size={16} /> Excel</button>}
           {editable && <button className="btn" disabled={busy} onClick={() => save(false)}><Save size={16} /> Lưu nháp</button>}
           {editable && <button className="btn btn-primary" disabled={busy} onClick={() => (counted < lines.length ? setConfirmBlank(true) : save(true))}><Send size={16} /> Nộp phiếu</button>}

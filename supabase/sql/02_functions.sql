@@ -840,6 +840,70 @@ begin
   return jsonb_build_object('ok', true, 'id', d.id);
 end $$;
 
+-- BGĐ xóa hẳn 1 phiếu đã lập (xuất dùng / điều chuyển / kiểm kê / nhập kho), ở mọi trạng thái.
+-- Mọi thay đổi tồn kho phiếu đó đã gây ra được trả ngược lại đúng lô (ghi sổ kho "Xóa phiếu ..."),
+-- rồi phiếu bị xóa khỏi danh sách. Không xóa được nếu hàng phiếu đã cộng vào đã bị dùng / chuyển đi.
+create or replace function public.delete_doc(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, app as $$
+declare
+  me      profiles := app.me();
+  v_type  text := p->>'type';
+  v_id    bigint := nullif(p->>'id', '')::bigint;
+  v_label text;
+  v_why   text;
+  r       record;
+  v_have  numeric;
+begin
+  perform app.require('inv_doc_delete');
+  if v_type = 'usage' then
+    perform 1 from usage_docs where id = v_id for update;
+    v_label := 'phiếu xuất #' || v_id;
+  elsif v_type = 'transfer' then
+    perform 1 from transfers where id = v_id for update;
+    v_label := 'phiếu điều chuyển ' || coalesce((select code from transfers where id = v_id), '#' || v_id);
+  elsif v_type = 'stocktake' then
+    perform 1 from stocktakes where id = v_id for update;
+    v_label := 'phiếu kiểm kê #' || v_id;
+  elsif v_type = 'receipt' then
+    perform 1 from receipt_docs where id = v_id for update;
+    v_label := 'phiếu nhập #' || v_id;
+  else
+    raise exception 'Loại phiếu không hợp lệ.';
+  end if;
+  if not found then raise exception 'Không tìm thấy phiếu.'; end if;
+  v_why := 'Xóa ' || v_label || coalesce(': ' || nullif(trim(coalesce(p->>'reason', '')), ''), '');
+
+  -- Kiểm tra trước: phần phiếu đã cộng vào lô nào thì lô đó phải còn đủ để trừ lại
+  for r in select m.lot_id, m.item_id, m.branch_id, sum(m.qty_change) net
+             from movements m where m.doc_type = v_type and m.doc_id = v_id and m.lot_id is not null
+            group by 1, 2, 3 having sum(m.qty_change) > 0 loop
+    select qty into v_have from stock_lots where id = r.lot_id for update;
+    if coalesce(v_have, 0) < r.net then
+      raise exception '% ở % chỉ còn % (phần của phiếu này đã được xuất dùng / chuyển đi) — không xóa được. Hãy kiểm kê hoặc xóa các phiếu sau trước.',
+        app.item_label(r.item_id), app.branch_name(r.branch_id), app.fmt(coalesce(v_have, 0));
+    end if;
+  end loop;
+
+  -- Trả ngược toàn bộ thay đổi tồn của phiếu
+  for r in select m.lot_id, m.item_id, m.branch_id, l.lot_no, l.expiry_date, sum(m.qty_change) net
+             from movements m join stock_lots l on l.id = m.lot_id
+            where m.doc_type = v_type and m.doc_id = v_id
+            group by 1, 2, 3, 4, 5 having sum(m.qty_change) <> 0 loop
+    update stock_lots set qty = qty - r.net where id = r.lot_id;
+    insert into movements (movement_date, branch_id, item_id, lot_id, lot_no, expiry_date,
+                           qty_change, kind, reason, doc_type, doc_id, user_id)
+    values (app.today(), r.branch_id, r.item_id, r.lot_id, r.lot_no, r.expiry_date,
+            -r.net, 'void', v_why, v_type, v_id, me.id);
+  end loop;
+
+  if v_type = 'usage' then delete from usage_docs where id = v_id;
+  elsif v_type = 'transfer' then delete from transfers where id = v_id;
+  elsif v_type = 'stocktake' then delete from stocktakes where id = v_id;
+  else delete from receipt_docs where id = v_id;
+  end if;
+  return jsonb_build_object('ok', true, 'type', v_type, 'id', v_id);
+end $$;
+
 create or replace function public.list_receipts(p jsonb default '{}'::jsonb) returns jsonb
 language plpgsql stable security definer set search_path = public, app as $$
 declare
