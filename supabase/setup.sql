@@ -541,6 +541,8 @@ declare
 begin
   perform app.me();
   perform app.require('inv_catalog_manage');
+  -- Thêm mới mà để trống mã → tự cấp mã VT-0001, VT-0002… (giống vật tư tạo từ phiếu nhập)
+  if v_code = '' and v_id is null then v_code := app.next_item_code(); end if;
   if v_code = '' or v_name = '' or v_unit = '' then
     raise exception 'Mã, tên và đơn vị tính là bắt buộc.';
   end if;
@@ -804,6 +806,11 @@ end $$;
 -- ---------------------------------------------------------------------
 -- NHẬP KHO (tạm thời chi nhánh tự nhập tay; sau này kế toán phân bổ)
 -- ---------------------------------------------------------------------
+create or replace function app.next_item_code() returns text
+language sql stable as $$
+  select 'VT-' || lpad((coalesce(max(substring(code from '^VT-(\d+)$')::int), 0) + 1)::text, 4, '0') from items
+$$;
+
 -- Tạo nhanh vật tư mới từ phiếu nhập: {name, unit, group_id?}. Trùng tên (không phân biệt hoa thường)
 -- thì dùng luôn vật tư đã có. Mã tự cấp dạng VT-0001.
 create or replace function app.create_item_quick(p jsonb) returns int
@@ -812,7 +819,6 @@ declare
   v_name text := regexp_replace(trim(coalesce(p->>'name', '')), '\s+', ' ', 'g');
   v_unit text := trim(coalesce(p->>'unit', ''));
   v_id   int;
-  v_n    int;
 begin
   if v_name = '' then raise exception 'Vật tư mới chưa có tên.'; end if;
   if v_unit = '' then raise exception 'Vật tư mới “%” chưa có đơn vị tính.', v_name; end if;
@@ -821,9 +827,8 @@ begin
     update items set active = true where id = v_id and not active;
     return v_id;
   end if;
-  select coalesce(max(substring(code from '^VT-(\d+)$')::int), 0) + 1 into v_n from items;
   insert into items (code, name, group_id, unit, note)
-  values ('VT-' || lpad(v_n::text, 4, '0'), v_name, nullif(p->>'group_id', '')::int, v_unit,
+  values (app.next_item_code(), v_name, nullif(p->>'group_id', '')::int, v_unit,
           'Tạo từ phiếu nhập kho')
   returning id into v_id;
   return v_id;

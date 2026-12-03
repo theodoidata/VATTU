@@ -120,11 +120,11 @@ function ItemModal({ item, onClose }: { item: Item | null; onClose: () => void }
         <Trash2 size={15} /> Xóa vật tư</button>}
       <span className="spacer" />
       <button className="btn" onClick={onClose}>Đóng</button>
-      {(canEdit || canMin) && <button className="btn btn-primary" disabled={busy || (canEdit && (!f.code.trim() || !f.name.trim() || !f.unit.trim()))} onClick={save}>Lưu</button>}
+      {(canEdit || canMin) && <button className="btn btn-primary" disabled={busy || (canEdit && ((item && !f.code.trim()) || !f.name.trim() || !f.unit.trim()))} onClick={save}>Lưu</button>}
     </>}>
       <fieldset disabled={!canEdit} style={{ border: 0, padding: 0, margin: 0 }}>
         <div className="form-grid">
-          <Field label="Mã vật tư"><input className="input" value={f.code} onChange={e => up({ code: e.target.value.toUpperCase() })} placeholder="VD: TT-LIDO" /></Field>
+          <Field label={item ? 'Mã vật tư' : 'Mã vật tư (để trống = tự tạo)'}><input className="input" value={f.code} onChange={e => up({ code: e.target.value.toUpperCase() })} placeholder={item ? 'VD: TT-LIDO' : 'Tự tạo: VT-0001, VT-0002…'} /></Field>
           <Field label="Nhóm"><select className="select" value={f.group_id ?? ''} onChange={e => up({ group_id: Number(e.target.value) })}>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
         </div>
         <div style={{ marginTop: 10 }}><Field label="Tên vật tư (gồm hãng, quy cách)"><input className="input" value={f.name} onChange={e => up({ name: e.target.value })} placeholder="VD: Lidocaine 2% 1.8ml" /></Field></div>

@@ -338,6 +338,12 @@ await ok('Nhập kho vật tư mới gõ tay → tự tạo danh mục + tồn; 
   assert(Number((await db.query('select count(*) c from items where id=$1', [it[0].id])).rows[0].c) === 0, 'chưa xóa');
 });
 await err('Nhập vật tư mới thiếu đơn vị', () => call(U(2), 'record_receipt', { branch_id: 5, lines: [{ item_id: null, new_item: { name: 'ABC' }, qty: 1 }] }), 'đơn vị');
+await ok('Thêm vật tư ở Danh mục để trống mã → tự tạo mã VT-xxxx', async () => {
+  const a = await call(U(1), 'save_item', { code: '', name: 'Vật tư tự mã A', unit: 'cái' });
+  const b = await call(U(1), 'save_item', { code: '', name: 'Vật tư tự mã B', unit: 'cái' });
+  const codes = (await db.query('select code from items where id = any($1) order by id', [[a.id, b.id]])).rows.map(r => r.code);
+  assert(/^VT-\d{4}$/.test(codes[0]) && codes[0] !== codes[1], codes.join(','));
+});
 await ok('Không có tồn âm', async () => assert(Number((await db.query('select count(*) c from stock_lots where qty<0')).rows[0].c) === 0));
 await ok('Sổ kho khớp tồn từng lô', async () => {
   const bal = (await db.query(`select count(*) c from (select l.id from stock_lots l left join movements m on m.lot_id=l.id
