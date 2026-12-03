@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, Download, FolderPen } from 'lucide-react';
+import { Plus, Download, FolderPen, Trash2 } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, Chips, Empty, Field, FilterBlock, FilterPanel, GroupList, Loading, Modal, PageHeader, useAction, useRpc, usePaged } from '../components/ui';
 import { fmtQty, fmtUnits, norm } from '../lib/format';
@@ -115,6 +115,10 @@ function ItemModal({ item, onClose }: { item: Item | null; onClose: () => void }
   }
   return (
     <Modal title={item ? `Vật tư ${item.code}` : 'Thêm vật tư'} onClose={onClose} footer={<>
+      {item && canEdit && <button className="btn btn-danger" disabled={busy} title="Xóa vật tư tạo thừa / nhầm (chỉ khi chưa có phiếu nào dùng tới)"
+        onClick={async () => { if (window.confirm(`Xóa hẳn “${item.name}” khỏi danh mục?`) && await run('delete_item', { id: item.id }, `Đã xóa “${item.name}” khỏi danh mục`)) onClose(); }}>
+        <Trash2 size={15} /> Xóa vật tư</button>}
+      <span className="spacer" />
       <button className="btn" onClick={onClose}>Đóng</button>
       {(canEdit || canMin) && <button className="btn btn-primary" disabled={busy || (canEdit && (!f.code.trim() || !f.name.trim() || !f.unit.trim()))} onClick={save}>Lưu</button>}
     </>}>

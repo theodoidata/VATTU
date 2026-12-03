@@ -226,6 +226,7 @@ table.data tfoot td { font-weight: 700; background: #f7f9fb; }
 .combo-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; min-width: 300px; max-height: 300px; overflow: auto; background: #fff; border: 1px solid var(--td-border); border-radius: 10px; box-shadow: var(--td-elevation-popover); }
 .combo-list button { display: flex; width: 100%; justify-content: space-between; gap: 8px; text-align: left; border: 0; background: #fff; padding: 8px 10px; font-size: 13px; }
 .combo-list button:hover, .combo-list button.hl { background: var(--td-color-selected); }
+.combo-list button.combo-new { color: var(--td-primary, #0b63e5); border-bottom: 1px solid var(--td-border, #e5e7eb); position: sticky; top: 0; z-index: 1; }
 .combo-list .grp { padding: 6px 10px 2px; font-size: 11px; font-weight: 700; color: var(--td-text-muted); text-transform: uppercase; letter-spacing: .4px; }
 
 /* ---------- Timeline điều chuyển ---------- */

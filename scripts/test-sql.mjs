@@ -323,6 +323,21 @@ await ok('BGĐ xóa mọi phiếu điều chuyển + kiểm kê (trạng thái b
     }
   }
 });
+await ok('Nhập kho vật tư mới gõ tay → tự tạo danh mục + tồn; xóa danh mục khi không còn phiếu', async () => {
+  const r = await call(U(2), 'record_receipt', { branch_id: 5, lines: [
+    { item_id: null, new_item: { name: '  Vật tư  thử mới ', unit: 'cái' }, qty: 7, unit_mode: 'base' },
+    { item_id: null, new_item: { name: 'vật tư thử mới', unit: 'cái' }, qty: 3, unit_mode: 'base' }] });
+  const it = (await db.query("select id, code from items where name = 'Vật tư thử mới'")).rows;
+  assert(it.length === 1, 'tạo ' + it.length + ' vật tư (phải gộp trùng tên)');
+  assert(/^VT-\d{4}$/.test(it[0].code), 'mã ' + it[0].code);
+  assert(await qty(5, it[0].code) === 10, 'tồn ' + await qty(5, it[0].code));
+  let msg = ''; try { await call(U(1), 'delete_item', { id: it[0].id }); } catch (e) { msg = e.message; }
+  assert(/phiếu nhập #/.test(msg), 'phải chặn: ' + msg);
+  await call(U(1), 'delete_doc', { type: 'receipt', id: r.id });
+  await call(U(1), 'delete_item', { id: it[0].id });
+  assert(Number((await db.query('select count(*) c from items where id=$1', [it[0].id])).rows[0].c) === 0, 'chưa xóa');
+});
+await err('Nhập vật tư mới thiếu đơn vị', () => call(U(2), 'record_receipt', { branch_id: 5, lines: [{ item_id: null, new_item: { name: 'ABC' }, qty: 1 }] }), 'đơn vị');
 await ok('Không có tồn âm', async () => assert(Number((await db.query('select count(*) c from stock_lots where qty<0')).rows[0].c) === 0));
 await ok('Sổ kho khớp tồn từng lô', async () => {
   const bal = (await db.query(`select count(*) c from (select l.id from stock_lots l left join movements m on m.lot_id=l.id

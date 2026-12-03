@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { X, Loader2, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
+import { X, Loader2, ChevronLeft, ChevronRight, Trash2, Plus } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { EXPIRY_LEVEL, STOCK_LEVEL, expiryLevel, fmtDate, fmtQty, fmtUnits, hasPack, norm, splitPack, stockLevel, type UnitInfo } from '../lib/format';
 import type { Item } from '../lib/types';
@@ -115,7 +115,7 @@ export function useCardLabels(enabled: boolean) {
 /* Danh mục vật tư (811 dòng) ít khi đổi → nhớ trong phiên để khỏi tải lại mỗi lần mở trang (đỡ tốn dữ liệu).
    Chỉ xóa bộ nhớ khi có thao tác sửa danh mục / mức tối thiểu, hoặc khi đổi người dùng. */
 const CACHED_FNS = new Set(['list_items']);
-const CATALOG_WRITES = new Set(['save_item', 'save_min_qty', 'update_item_basic', 'set_item_conversion', 'rename_group']);
+const CATALOG_WRITES = new Set(['save_item', 'save_min_qty', 'update_item_basic', 'set_item_conversion', 'rename_group', 'record_receipt', 'delete_item']);
 const rpcCache = new Map<string, Promise<unknown>>();
 export const clearRpcCache = () => rpcCache.clear();
 
@@ -173,8 +173,10 @@ export function useAction() {
 export type PickItem = { id: number; code: string; name: string; unit: string; group_name: string | null; extra?: ReactNode };
 
 /** Ô chọn vật tư có tìm kiếm (gõ không dấu cũng được) */
-export function ItemPicker({ items, value, onChange, placeholder = 'Tìm vật tư…', exclude = [], emptyText }: {
+export function ItemPicker({ items, value, onChange, placeholder = 'Tìm vật tư…', exclude = [], emptyText, onCreate }: {
   items: PickItem[]; value: number | null; onChange: (id: number) => void; placeholder?: string; exclude?: number[]; emptyText?: string;
+  /** Cho phép gõ tên vật tư chưa có trong danh mục (Nhập kho) */
+  onCreate?: (name: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -192,6 +194,9 @@ export function ItemPicker({ items, value, onChange, placeholder = 'Tìm vật t
     return () => document.removeEventListener('mousedown', h);
   }, []);
   const pick = (id: number) => { onChange(id); setOpen(false); setQ(''); };
+  const newName = q.trim().replace(/\s+/g, ' ');
+  const canCreate = Boolean(onCreate && newName && !items.some(i => norm(i.name) === norm(newName)));
+  const create = () => { onCreate?.(newName); setOpen(false); setQ(''); };
   // Danh sách gợi ý dùng vị trí cố định theo màn hình → không bị bảng / popup có thanh cuộn che mất
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number; maxH: number } | null>(null);
   // Điện thoại: danh sách gợi ý nằm ngay dưới ô tìm (không dùng vị trí cố định — bàn phím ảo làm lệch vị trí)
@@ -223,13 +228,16 @@ export function ItemPicker({ items, value, onChange, placeholder = 'Tìm vật t
           if (e.key === 'ArrowDown') { e.preventDefault(); setHl(h => Math.min(h + 1, list.length - 1)); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); setHl(h => Math.max(h - 1, 0)); }
           else if (e.key === 'Enter' && list[hl]) { e.preventDefault(); pick(list[hl].id); }
+          else if (e.key === 'Enter' && canCreate) { e.preventDefault(); create(); }
           else if (e.key === 'Escape') setOpen(false);
         }} />
       {open && (isMobile || pos) && (
         <div className="combo-list" style={isMobile ? { position: 'static', width: '100%', minWidth: 0, maxHeight: 260, marginTop: 4 }
           // top/bottom phải ghi rõ 'auto' — nếu không, "top" mặc định của .combo-list đẩy danh sách mở lên trên ra khỏi màn hình
           : { position: 'fixed', left: pos!.left, top: pos!.top ?? 'auto', bottom: pos!.bottom ?? 'auto', right: 'auto', width: pos!.width, maxHeight: pos!.maxH, zIndex: 400 }}>
-          {list.length === 0 && <div className="empty small">{items.length === 0 && emptyText ? emptyText : 'Không tìm thấy vật tư'}</div>}
+          {canCreate && <button type="button" className="combo-new" onMouseDown={e => e.preventDefault()} onClick={create}>
+            <span><Plus size={14} style={{ verticalAlign: -2 }} /> Thêm vật tư mới: <b>“{newName}”</b></span><span className="muted small nowrap">tạo trong danh mục khi lưu</span></button>}
+          {list.length === 0 && !canCreate && <div className="empty small">{items.length === 0 && emptyText ? emptyText : 'Không tìm thấy vật tư'}</div>}
           {list.map((i, idx) => {
             const head = i.group_name !== lastGroup ? <div className="grp">{i.group_name ?? 'Khác'}</div> : null;
             lastGroup = i.group_name;

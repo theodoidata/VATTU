@@ -534,6 +534,61 @@ end $$;
 -- ---------------------------------------------------------------------
 -- NHẬP KHO (tạm thời chi nhánh tự nhập tay; sau này kế toán phân bổ)
 -- ---------------------------------------------------------------------
+-- Tạo nhanh vật tư mới từ phiếu nhập: {name, unit, group_id?}. Trùng tên (không phân biệt hoa thường)
+-- thì dùng luôn vật tư đã có. Mã tự cấp dạng VT-0001.
+create or replace function app.create_item_quick(p jsonb) returns int
+language plpgsql security definer set search_path = public, app as $$
+declare
+  v_name text := regexp_replace(trim(coalesce(p->>'name', '')), '\s+', ' ', 'g');
+  v_unit text := trim(coalesce(p->>'unit', ''));
+  v_id   int;
+  v_n    int;
+begin
+  if v_name = '' then raise exception 'Vật tư mới chưa có tên.'; end if;
+  if v_unit = '' then raise exception 'Vật tư mới “%” chưa có đơn vị tính.', v_name; end if;
+  select id into v_id from items where lower(name) = lower(v_name) order by active desc, id limit 1;
+  if v_id is not null then
+    update items set active = true where id = v_id and not active;
+    return v_id;
+  end if;
+  select coalesce(max(substring(code from '^VT-(\d+)$')::int), 0) + 1 into v_n from items;
+  insert into items (code, name, group_id, unit, note)
+  values ('VT-' || lpad(v_n::text, 4, '0'), v_name, nullif(p->>'group_id', '')::int, v_unit,
+          'Tạo từ phiếu nhập kho')
+  returning id into v_id;
+  return v_id;
+end $$;
+
+-- Xóa vật tư tạo thừa / nhầm. Chỉ xóa được khi chưa có phiếu nào dùng tới (nếu đã có thì tắt "Đang dùng").
+create or replace function public.delete_item(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, app as $$
+declare
+  v_id   int := nullif(p->>'id', '')::int;
+  v_name text;
+  v_docs text;
+begin
+  perform app.me();
+  perform app.require('inv_catalog_manage');
+  select name into v_name from items where id = v_id for update;
+  if v_name is null then raise exception 'Không tìm thấy vật tư.'; end if;
+  select string_agg(x, ', ') into v_docs from (
+    select distinct 'phiếu nhập #' || doc_id as x from receipt_lines where item_id = v_id
+    union select distinct 'phiếu xuất #' || doc_id from usage_lines where item_id = v_id
+    union select distinct 'điều chuyển ' || t.code from transfer_lines l join transfers t on t.id = l.transfer_id where l.item_id = v_id
+    union select distinct 'kiểm kê #' || stocktake_id from stocktake_lines where item_id = v_id
+    limit 8) z;
+  if v_docs is not null then
+    raise exception '“%” đã có trong: %. Hãy xóa / sửa các phiếu đó trước, hoặc tắt “Đang dùng” để ẩn vật tư.', v_name, v_docs;
+  end if;
+  if exists (select 1 from stock_lots where item_id = v_id and qty <> 0) then
+    raise exception '“%” vẫn còn tồn kho — không xóa được.', v_name;
+  end if;
+  delete from movements where item_id = v_id;  -- chỉ còn sổ cũ cộng trừ về 0 (vd tồn đầu kỳ đã gỡ)
+  delete from stock_lots where item_id = v_id;
+  delete from items where id = v_id;
+  return jsonb_build_object('ok', true, 'id', v_id, 'name', v_name);
+end $$;
+
 create or replace function public.record_receipt(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, app as $$
 declare
@@ -562,8 +617,12 @@ begin
   returning id into v_doc;
 
   for l in select * from jsonb_to_recordset(p->'lines')
-             as x(item_id int, qty numeric, unit_mode text, lot_no text, expiry_date date)
+             as x(item_id int, qty numeric, unit_mode text, lot_no text, expiry_date date, new_item jsonb)
   loop
+    -- Vật tư mới gõ tay (chưa có trong danh mục) → tự tạo trong danh mục rồi nhập kho
+    if l.item_id is null and l.new_item is not null then
+      l.item_id := app.create_item_quick(l.new_item);
+    end if;
     select * into v_item from items where id = l.item_id;
     if v_item.id is null then raise exception 'Dòng nhập kho chưa chọn vật tư.'; end if;
     if l.qty is null or l.qty <= 0 then
