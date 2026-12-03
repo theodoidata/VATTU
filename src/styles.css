@@ -517,6 +517,12 @@ table.data.fixed-cols th { white-space: normal; line-height: 1.25; }
 /* Gợi ý tìm vật tư: dòng riêng ngay dưới, trải hết bề ngang thẻ (ô tên vật tư không bị giãn) */
 .wiz-line .combo-list { position: static !important; grid-column: 1 / -1; grid-row: 2; width: auto !important; margin-top: 0 !important; }
 
+/* Khoảng ngày: 2 ô ngày gọn trên cùng 1 hàng với các bộ lọc khác */
+@media (min-width: 761px) {
+  .date-range { flex-wrap: nowrap; flex: none; gap: 6px; align-items: center; }
+  .toolbar .date-range .input, .date-range .input { flex: none; width: 150px; }
+}
+
 @media (max-width: 760px) {
   /* Hai ô ngày nằm ngang nhau */
   .date-range { display: flex; flex-wrap: nowrap; gap: 6px; flex: 1 1 100%; width: 100%; }
