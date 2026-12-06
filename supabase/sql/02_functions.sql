@@ -1032,7 +1032,9 @@ begin
            order by d.receipt_date desc, d.id desc), '[]'::jsonb)
       from receipt_docs d
      where (v_id is not null and d.id = v_id)
-        or (v_id is null and (v_branch is null or d.branch_id = v_branch) and d.receipt_date between v_from and v_to));
+        or (v_id is null and (v_branch is null or d.branch_id = v_branch) and (d.receipt_date between v_from and v_to
+             -- phiếu ghi lùi ngày vẫn hiện theo ngày lập phiếu
+             or (d.created_at at time zone 'Asia/Ho_Chi_Minh')::date between v_from and v_to)));
 end $$;
 
 -- ---------------------------------------------------------------------
