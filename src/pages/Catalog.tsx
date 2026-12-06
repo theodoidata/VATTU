@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, Download, FolderPen, Trash2 } from 'lucide-react';
+import { Plus, Download, FolderPen, FolderPlus, Trash2 } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, Chips, Empty, Field, FilterBlock, FilterPanel, GroupList, Loading, Modal, PageHeader, useAction, useRpc, usePaged } from '../components/ui';
 import { fmtQty, fmtUnits, norm } from '../lib/format';
@@ -14,6 +14,7 @@ export default function CatalogPage() {
   const [editing, setEditing] = useState<Item | 'new' | null>(null);
   const canEdit = has('inv_catalog_manage');
   const [groupsOpen, setGroupsOpen] = useState(false);
+  const [addGroup, setAddGroup] = useState(false);
   const [lotSel, setLotSel] = useState<'all' | 'yes' | 'no'>('all');
   const [actSel, setActSel] = useState<'all' | 'on' | 'off'>('all');
   const [minSel, setMinSel] = useState<'all' | 'set' | 'none'>('all');
@@ -44,6 +45,7 @@ export default function CatalogPage() {
     <>
       <PageHeader title="Danh mục vật tư" description="Tên – đơn vị tính – nhóm – quản lý số lô/hạn dùng – tồn tối thiểu (mặc định và riêng từng chi nhánh)."
         actions={<>{has('inv_report_export') && <button className="btn" onClick={doExport}><Download size={16} /> Xuất Excel</button>}
+          {has('inv_group_manage') && <button className="btn" onClick={() => setAddGroup(true)}><FolderPlus size={16} /> Thêm nhóm</button>}
           {has('inv_group_manage') && <button className="btn" onClick={() => setGroupsOpen(true)}><FolderPen size={16} /> Sửa tên nhóm</button>}
           {canEdit && <button className="btn btn-primary" onClick={() => setEditing('new')}><Plus size={16} /> Thêm vật tư</button>}</>} />
       <div className="list-layout">
@@ -76,6 +78,7 @@ export default function CatalogPage() {
       </section>
       </div>
       {groupsOpen && <GroupsModal counts={groupCounts} onClose={() => setGroupsOpen(false)} />}
+      {addGroup && <AddGroupModal onClose={() => setAddGroup(false)} />}
       {editing && <ItemModal item={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </>
   );
@@ -159,6 +162,24 @@ function ItemModal({ item, onClose }: { item: Item | null; onClose: () => void }
 }
 
 /** Đổi tên nhóm danh mục (quyền inv_group_manage — mặc định BGĐ) */
+function AddGroupModal({ onClose }: { onClose: () => void }) {
+  const { reloadSession } = useApp();
+  const { run, busy } = useAction();
+  const [name, setName] = useState('');
+  const save = async () => {
+    if (await run('create_group', { name: name.trim() }, `Đã thêm nhóm “${name.trim()}”`)) { await reloadSession(); onClose(); }
+  };
+  return (
+    <Modal title="Thêm nhóm danh mục" size="narrow" onClose={onClose} footer={<>
+      <button className="btn" onClick={onClose}>Đóng</button>
+      <button className="btn btn-primary" disabled={busy || !name.trim()} onClick={() => void save()}>Thêm nhóm</button></>}>
+      <Field label="Tên nhóm mới"><input className="input" autoFocus value={name} placeholder="VD: Phòng TV tủ 5D"
+        onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && name.trim()) void save(); }} /></Field>
+      <p className="small muted" style={{ marginBottom: 0 }}>Nhóm mới xếp cuối danh sách. Gán vật tư vào nhóm khi Thêm / Sửa vật tư.</p>
+    </Modal>
+  );
+}
+
 function GroupsModal({ counts, onClose }: { counts: Map<number | null, number>; onClose: () => void }) {
   const { groups, reloadSession, toast } = useApp();
   const { run, busy } = useAction();

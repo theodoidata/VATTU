@@ -344,6 +344,14 @@ await ok('Thêm vật tư ở Danh mục để trống mã → tự tạo mã VT
   const codes = (await db.query('select code from items where id = any($1) order by id', [[a.id, b.id]])).rows.map(r => r.code);
   assert(/^VT-\d{4}$/.test(codes[0]) && codes[0] !== codes[1], codes.join(','));
 });
+await ok('BGĐ thêm nhóm mới; trùng tên bị chặn', async () => {
+  const g = await call(U(1), 'create_group', { name: 'Nhóm thử  mới' });
+  assert(g.name === 'Nhóm thử mới' && /^N\d{2,}$/.test(g.code), JSON.stringify(g));
+  assert((await call(U(1), 'get_session')).groups.some(x => x.id === g.id), 'chưa có trong session');
+  let m = ''; try { await call(U(1), 'create_group', { name: 'nhóm thử mới' }); } catch (e) { m = e.message; }
+  assert(/Đã có nhóm/.test(m), m);
+});
+await err('Kho Hạ Long không thêm nhóm', () => call(U(3), 'create_group', { name: 'X' }), 'Sửa tên nhóm');
 await ok('Không có tồn âm', async () => assert(Number((await db.query('select count(*) c from stock_lots where qty<0')).rows[0].c) === 0));
 await ok('Sổ kho khớp tồn từng lô', async () => {
   const bal = (await db.query(`select count(*) c from (select l.id from stock_lots l left join movements m on m.lot_id=l.id

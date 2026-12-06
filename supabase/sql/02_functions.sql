@@ -673,6 +673,27 @@ begin
 end $$;
 
 -- Đổi tên nhóm danh mục (mặc định chỉ BGĐ có quyền)
+-- Thêm nhóm danh mục mới (mã tự cấp N01, N02…), xếp cuối danh sách
+create or replace function public.create_group(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, app as $$
+declare
+  v_name text := regexp_replace(trim(coalesce(p->>'name', '')), '\s+', ' ', 'g');
+  v_n    int;
+  v_id   int;
+begin
+  perform app.me();
+  perform app.require('inv_group_manage');
+  if v_name = '' then raise exception 'Tên nhóm không được để trống.'; end if;
+  if exists (select 1 from item_groups where lower(name) = lower(v_name)) then
+    raise exception 'Đã có nhóm tên “%”.', v_name;
+  end if;
+  select coalesce(max(substring(code from '^N(\d+)$')::int), 0) + 1 into v_n from item_groups;
+  insert into item_groups (code, name, sort_order)
+  values ('N' || lpad(v_n::text, 2, '0'), v_name, coalesce((select max(sort_order) from item_groups), 0) + 1)
+  returning id into v_id;
+  return (select to_jsonb(g) from item_groups g where id = v_id);
+end $$;
+
 create or replace function public.rename_group(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, app as $$
 declare
