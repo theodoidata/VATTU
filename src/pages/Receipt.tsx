@@ -46,7 +46,8 @@ function MoneyInput({ value, onChange, unit, style }: { value?: string; onChange
   return (
     <span className="money-in" style={style}>
       <input className="input sm" inputMode="numeric" placeholder="0" value={shown} onChange={e => onChange(e.target.value.replace(/\D/g, ''))} />
-      {unit && <span className="qp-u">đ/{unit}</span>}
+      {/* luôn giữ chỗ cho đơn vị → ô giá bằng nhau dù đã / chưa chọn vật tư */}
+      <span className="qp-u" title={unit ? `đ/${unit}` : undefined}>{unit ? `đ/${unit}` : ''}</span>
     </span>
   );
 }
