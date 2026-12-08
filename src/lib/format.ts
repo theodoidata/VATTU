@@ -2,6 +2,9 @@ import type { StockRow, TransferStatus } from './types';
 
 const nf = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
 export const fmtQty = (n: number | string | null | undefined) => nf.format(Number(n ?? 0));
+const mf = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 });
+/** Tiền VNĐ: 1.250.000 đ */
+export const fmtMoney = (n: number | string | null | undefined) => (n == null || n === '' ? '—' : `${mf.format(Math.round(Number(n)))} đ`);
 
 export function fmtDate(d: string | null | undefined) {
   if (!d) return '—';

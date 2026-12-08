@@ -153,6 +153,9 @@ create table if not exists receipt_lines (
   lot_no       text not null default '',
   expiry_date  date
 );
+-- Đơn giá theo đơn vị ghi trên phiếu (input_unit) và thành tiền của dòng nhập
+alter table receipt_lines add column if not exists unit_price numeric(14,2) check (unit_price >= 0);
+alter table receipt_lines add column if not exists amount numeric(16,2);
 
 create table if not exists transfers (
   id              bigserial primary key,

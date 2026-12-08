@@ -2,10 +2,12 @@ import { useMemo, useState } from 'react';
 import { Plus, Trash2, Save, Pencil, Clock, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, Empty, Field, ItemPicker, Loading, Modal, PageHeader, QtyInput, ReasonModal, UnitCell, UnitInput, readDraft, useAction, useFormDraft, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
-import { addDays, fmtDate, fmtDateTime, fmtQty, fmtUnits, hasPack } from '../lib/format';
+import { addDays, fmtDate, fmtDateTime, fmtMoney, fmtQty, fmtUnits, hasPack } from '../lib/format';
 import type { Item, ReceiptDoc } from '../lib/types';
 
 type Line = { key: number; item_id: number | null; qty: string; unit_mode: 'base' | 'purchase'; lot_no: string; expiry_date: string;
+  /** Đơn giá (VNĐ) theo đơn vị priceUnit() — vật tư có quy đổi thì tính theo đơn vị lớn (hộp) */
+  price?: string;
   /** Vật tư mới gõ tay (chưa có trong danh mục) — tạo khi lưu phiếu */
   new_name?: string; new_unit?: string; new_group?: number | '' };
 const isNew = (l: Line) => l.new_name !== undefined;
@@ -29,9 +31,26 @@ function NewItemFields({ l, set }: { l: Line; set: (p: Partial<Line>) => void })
   );
 }
 let seq = 1;
-const newLine = (): Line => ({ key: seq++, item_id: null, qty: '', unit_mode: 'purchase', lot_no: '', expiry_date: '' });
+const newLine = (): Line => ({ key: seq++, item_id: null, qty: '', unit_mode: 'purchase', lot_no: '', expiry_date: '', price: '' });
 /** Số lượng của dòng quy ra đơn vị nhỏ (dòng cũ có thể đang ghi theo đơn vị nhập) */
 const baseQty = (l: Line, it?: Item) => Number(l.qty || 0) * (l.unit_mode === 'purchase' && it?.purchase_unit ? Number(it.purchase_factor) : 1);
+/** Đơn vị tính giá của dòng */
+const priceUnit = (l: Line, it?: Item) => !it ? (l.new_unit ?? '') : hasPack(it) ? it.purchase_unit! : l.unit_mode === 'purchase' && it.purchase_unit ? it.purchase_unit : it.unit;
+/** Số lượng theo đơn vị tính giá */
+const priceQty = (l: Line, it?: Item) => !it ? Number(l.qty || 0) : hasPack(it) ? baseQty(l, it) / Number(it.purchase_factor) : Number(l.qty || 0);
+const lineAmount = (l: Line, it?: Item) => (l.price ? Math.round(priceQty(l, it) * Number(l.price)) : 0);
+
+/** Ô nhập tiền: hiện 1.250.000, lưu số */
+function MoneyInput({ value, onChange, unit, style }: { value?: string; onChange: (v: string) => void; unit?: string; style?: React.CSSProperties }) {
+  const shown = value ? new Intl.NumberFormat('vi-VN').format(Number(value)) : '';
+  return (
+    <span className="money-in" style={style}>
+      <input className="input sm" inputMode="numeric" placeholder="0" value={shown} onChange={e => onChange(e.target.value.replace(/\D/g, ''))} />
+      {unit && <span className="qp-u">đ/{unit}</span>}
+    </span>
+  );
+}
+
 type Head = { date: string; supplier: string; source: string; note: string };
 type FormDraft = Head & { lines: Line[] };
 
@@ -63,7 +82,7 @@ function LinesEditor({ lines, setLines, date, allowNew }: { lines: Line[]; setLi
   return (<>
     <div className="table-wrap stack-sm"><table className="data lines-table">
       <thead><tr><th style={{ minWidth: 240 }}>Vật tư</th><th className="num" style={{ width: 170 }}>Số lượng</th><th style={{ width: 110 }}>Đơn vị</th>
-        <th style={{ width: 140 }}>Số lô</th><th style={{ width: 160 }}>Hạn sử dụng</th><th className="num" style={{ width: 100 }}>Quy ra</th><th style={{ width: 40 }} /></tr></thead>
+        <th style={{ width: 160 }}>Đơn giá</th><th style={{ width: 140 }}>Hạn sử dụng</th><th className="num" style={{ width: 110 }}>Thành tiền</th><th style={{ width: 40 }} /></tr></thead>
       <tbody>{lines.map(l => {
         const it = l.item_id ? byId.get(l.item_id) : undefined;
         const base = it ? baseQty(l, it) : 0;
@@ -73,7 +92,8 @@ function LinesEditor({ lines, setLines, date, allowNew }: { lines: Line[]; setLi
           <tr key={l.key}>
             <td>{isNew(l) ? <NewItemFields l={l} set={p => set(l.key, p)} /> : <ItemPicker items={active} value={l.item_id} onCreate={allowNew ? name => set(l.key, startNew(name)) : undefined}
                 onChange={id => set(l.key, { ...clearNew, item_id: id, unit_mode: byId.get(id)?.purchase_unit ? 'purchase' : 'base' })} />}
-              {need && <div className="item-code">Bắt buộc số lô + hạn dùng</div>}</td>
+              {(need || l.lot_no) && <input className="input sm" style={{ width: '100%', marginTop: 4, borderColor: need && !l.lot_no.trim() && l.qty ? 'var(--td-danger)' : undefined }}
+                value={l.lot_no} onChange={e => set(l.key, { lot_no: e.target.value })} placeholder={need ? 'Số lô (bắt buộc)' : 'Số lô'} />}</td>
             <td className="num">{pack
               // Vật tư có quy đổi: 2 ô [hộp] [sợi], lưu thành tổng số sợi
               ? <QtyInput value={l.qty === '' ? '' : String(base)} onChange={v => set(l.key, { qty: v, unit_mode: 'base' })} unit={it} />
@@ -85,13 +105,15 @@ function LinesEditor({ lines, setLines, date, allowNew }: { lines: Line[]; setLi
             ) : canUnit ? (
               <UnitInput value={it.unit} onCommit={u => void run('update_item_basic', { id: it.id, unit: u }, `Đã đổi đơn vị “${it.name}”: ${it.unit} → ${u}`)} />
             ) : <UnitCell itemId={it.id} unit={it.unit} />}</td>
-            <td><input className="input sm" style={{ width: '100%', borderColor: need && !l.lot_no.trim() && l.qty ? 'var(--td-danger)' : undefined }} value={l.lot_no} onChange={e => set(l.key, { lot_no: e.target.value })} placeholder={need ? 'Bắt buộc' : 'Không bắt buộc'} /></td>
+            <td><MoneyInput value={l.price} onChange={v => set(l.key, { price: v })} unit={(it || isNew(l)) ? priceUnit(l, it) : undefined} /></td>
             <td><input className="input sm" type="date" style={{ width: '100%', borderColor: need && !l.expiry_date && l.qty ? 'var(--td-danger)' : undefined }} value={l.expiry_date} min={date} onChange={e => set(l.key, { expiry_date: e.target.value })} /></td>
-            <td className="num">{it ? <>{fmtQty(base)} <span className="muted">{it.unit}</span></> : isNew(l) && l.qty ? <>{fmtQty(Number(l.qty))} <span className="muted">{l.new_unit}</span></> : ''}</td>
+            <td className="num">{l.price && l.qty ? <b>{fmtMoney(lineAmount(l, it))}</b> : <span className="muted">—</span>}</td>
             <td><button className="btn btn-ghost btn-sm icon-only" onClick={() => setLines(ls => ls.length > 1 ? ls.filter(x => x.key !== l.key) : [newLine()])} aria-label="Xóa dòng"><Trash2 size={15} /></button></td>
           </tr>
         );
       })}</tbody>
+      {lines.some(l => l.price && l.qty) && <tfoot><tr><td colSpan={5} className="num"><b>Tổng tiền phiếu</b></td>
+        <td className="num"><b>{fmtMoney(lines.reduce((a, l) => a + lineAmount(l, l.item_id ? byId.get(l.item_id) : undefined), 0))}</b></td><td /></tr></tfoot>}
     </table></div>
 
   </>);
@@ -103,17 +125,21 @@ function useLineCheck(lines: Line[]) {
   const valid = lines.filter(l => (l.item_id || (isNew(l) && l.new_name!.trim() && l.new_unit?.trim())) && Number(l.qty) > 0);
   const missingLot = valid.some(l => l.item_id && byId.get(l.item_id)?.track_lot && (!l.lot_no.trim() || !l.expiry_date));
   const payload = valid.map(l => {
+    const price = l.price ? Number(l.price) : null;
     if (!l.item_id) return { item_id: null, new_item: { name: l.new_name!.trim(), unit: l.new_unit!.trim(), group_id: l.new_group || null },
-      qty: Number(l.qty), unit_mode: 'base', lot_no: l.lot_no.trim(), expiry_date: l.expiry_date || null };
+      qty: Number(l.qty), unit_mode: 'base', lot_no: l.lot_no.trim(), expiry_date: l.expiry_date || null, unit_price: price };
     const it = byId.get(l.item_id!);
     let qty = Number(l.qty), unit_mode = l.unit_mode;
     if (hasPack(it)) { // tròn hộp thì ghi phiếu theo hộp, có lẻ thì ghi theo đơn vị nhỏ
       const b = baseQty(l, it), f = Number(it.purchase_factor);
       [qty, unit_mode] = b % f === 0 ? [b / f, 'purchase'] : [b, 'base'];
     }
-    return { item_id: l.item_id, qty, unit_mode, lot_no: l.lot_no.trim(), expiry_date: l.expiry_date || null };
+    // Đơn giá gửi lên theo đúng đơn vị ghi trên phiếu (vật tư quy đổi ghi theo đơn vị nhỏ thì chia ra)
+    const unit_price = price == null ? null : hasPack(it) && unit_mode === 'base' ? price / Number(it!.purchase_factor) : price;
+    return { item_id: l.item_id, qty, unit_mode, lot_no: l.lot_no.trim(), expiry_date: l.expiry_date || null, unit_price };
   });
-  return { valid, missingLot, payload };
+  const total = valid.reduce((a, l) => a + lineAmount(l, l.item_id ? byId.get(l.item_id) : undefined), 0);
+  return { valid, missingLot, payload, total };
 }
 
 function ReceiptForm() {
@@ -132,7 +158,7 @@ function ReceiptForm() {
   const up = (p: Partial<FormDraft>) => setForm(f => ({ ...f, ...p }));
   const setLines = (fn: (ls: Line[]) => Line[]) => setForm(f => ({ ...f, lines: fn(f.lines) }));
   const { run, busy } = useAction();
-  const { valid, missingLot, payload } = useLineCheck(form.lines);
+  const { valid, missingLot, payload, total } = useLineCheck(form.lines);
   const isMobile = useIsMobile();
   const [wiz, setWiz] = useState(0);
   const items = useRpc<Item[]>('list_items');
@@ -156,7 +182,7 @@ function ReceiptForm() {
       {draft.saved && valid.length > 0 && <div className="row small muted" style={{ marginTop: 8, justifyContent: 'center' }}><Clock size={13} /> Lưu tạm lúc {fmtDateTime(draft.saved.at)}
         <button className="btn btn-ghost btn-sm" onClick={discard}><X size={13} /> Bỏ</button></div>}
       {wiz > 0 && <Modal onClose={() => setWiz(0)}
-        title={<span className="guide-title"><small>NHẬP KHO · BƯỚC {wiz}/3</small>{['', 'Vật tư & số lượng', 'Số lô & hạn dùng', 'Thông tin phiếu'][wiz]}</span>}
+        title={<span className="guide-title"><small>NHẬP KHO · BƯỚC {wiz}/3</small>{['', 'Vật tư & số lượng', 'Đơn giá & hạn dùng', 'Thông tin phiếu'][wiz]}</span>}
         footer={<>
           {wiz > 1 ? <button className="btn" onClick={() => setWiz(wiz - 1)}><ChevronLeft size={16} /> Quay lại</button> : <button className="btn" onClick={() => setWiz(0)}>Đóng</button>}
           <span className="spacer" />
@@ -200,8 +226,9 @@ function ReceiptForm() {
             <div key={l.key} className="wiz-card">
               <div><b>{it?.name ?? l.new_name}</b> <span className="small muted">· {it ? fmtUnits(baseQty(l, it), it) : `${l.qty} ${l.new_unit}`}</span>{need && <span className="small text-warning"> · bắt buộc</span>}</div>
               <div className="form-grid">
-                <Field label={need ? 'Số lô *' : 'Số lô (không bắt buộc)'}><input className="input" value={l.lot_no} onChange={e => setL(l.key, { lot_no: e.target.value })}
-                  style={need && !l.lot_no.trim() ? { borderColor: 'var(--td-danger)' } : undefined} /></Field>
+                <Field label={`Đơn giá (đ/${priceUnit(l, it)})`}><MoneyInput value={l.price} onChange={v => setL(l.key, { price: v })} style={{ width: '100%' }} /></Field>
+                {(need || l.lot_no) && <Field label={need ? 'Số lô *' : 'Số lô'}><input className="input" value={l.lot_no} onChange={e => setL(l.key, { lot_no: e.target.value })}
+                  style={need && !l.lot_no.trim() ? { borderColor: 'var(--td-danger)' } : undefined} /></Field>}
                 <Field label={need ? 'Hạn sử dụng *' : 'Hạn sử dụng'}><input className="input" type="date" value={l.expiry_date} min={form.date} onChange={e => setL(l.key, { expiry_date: e.target.value })}
                   style={need && !l.expiry_date ? { borderColor: 'var(--td-danger)' } : undefined} /></Field>
               </div>
@@ -209,8 +236,8 @@ function ReceiptForm() {
           );
         })}
         {wiz === 3 && <>
-          <div className="wiz-sum"><b>{valid.length} vật tư</b>
-            <ul>{valid.map(l => { const it = l.item_id ? byId.get(l.item_id) : undefined; return <li key={l.key}>{it?.name ?? <>{l.new_name} <Badge tone="info">Mới</Badge></>}: <b>{it ? fmtUnits(baseQty(l, it), it) : `${l.qty} ${l.new_unit}`}</b>{l.lot_no ? ` · lô ${l.lot_no}` : ''}</li>; })}</ul></div>
+          <div className="wiz-sum"><b>{valid.length} vật tư{total > 0 ? ` · ${fmtMoney(total)}` : ''}</b>
+            <ul>{valid.map(l => { const it = l.item_id ? byId.get(l.item_id) : undefined; return <li key={l.key}>{it?.name ?? <>{l.new_name} <Badge tone="info">Mới</Badge></>}: <b>{it ? fmtUnits(baseQty(l, it), it) : `${l.qty} ${l.new_unit}`}</b>{l.price ? ` · ${fmtMoney(lineAmount(l, it))}` : ''}{l.lot_no ? ` · lô ${l.lot_no}` : ''}</li>; })}</ul></div>
           <div className="form-grid">
             <Field label="Ngày nhập"><input className="input" type="date" value={form.date} max={today} onChange={e => up({ date: e.target.value })} /></Field>
             <Field label="Nhà cung cấp / nguồn hàng"><input className="input" value={form.supplier} onChange={e => up({ supplier: e.target.value })} placeholder="VD: Công ty ABC" /></Field>
@@ -271,20 +298,21 @@ function ReceiptHistory({ docs, from, to, setFrom, setTo }: {
       {docs.loading ? <Loading /> : docs.error ? <div className="notice danger">{docs.error}</div> : !docs.data?.length ? <Empty>Chưa có phiếu nhập.</Empty> : isMobile ? (
         <>{pg.shown.map(d => (
           <div key={d.id} className="wiz-card clickable" onClick={() => open(d.id, 'view')}>
-            <div className="wiz-card-head"><div><b>{fmtDate(d.receipt_date)}</b> <span className="item-code">#{d.id} · {d.line_count} vật tư</span>
+            <div className="wiz-card-head"><div><b>{fmtDate(d.receipt_date)}</b> <span className="item-code">#{d.id} · {d.line_count} vật tư</span>{d.total_amount ? <b className="small"> · {fmtMoney(d.total_amount)}</b> : null}
               <div className="small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{items(d)}</div>
               <div className="small muted">{d.created_by_name} · {fmtDateTime(d.created_at)}</div></div>
               {actions(d)}</div>
           </div>))}{pg.pager}</>
       ) : (
         <><div className="table-wrap"><table className="data">
-          <thead><tr><th style={{ width: 110 }}>Ngày</th><th style={{ width: 170 }}>Nguồn</th><th>Vật tư</th><th className="num" style={{ width: 90 }}>Số vật tư</th><th style={{ width: 190 }}>Người nhập</th><th style={{ width: 150 }} /></tr></thead>
+          <thead><tr><th style={{ width: 110 }}>Ngày</th><th style={{ width: 170 }}>Nguồn</th><th>Vật tư</th><th className="num" style={{ width: 90 }}>Số vật tư</th><th className="num" style={{ width: 130 }}>Tổng tiền</th><th style={{ width: 190 }}>Người nhập</th><th style={{ width: 150 }} /></tr></thead>
           <tbody>{pg.shown.map(d => (
             <tr key={d.id} className="clickable" onClick={() => open(d.id, 'view')} title="Bấm để xem chi tiết phiếu">
               <td className="nowrap">{fmtDate(d.receipt_date)}<div className="item-code">#{d.id}</div></td>
               <td className="small">{d.source}{d.supplier ? <div className="item-code">{d.supplier}</div> : null}</td>
               <td className="small">{items(d)}</td>
               <td className="num">{d.line_count}</td>
+              <td className="num">{d.total_amount ? <b>{fmtMoney(d.total_amount)}</b> : <span className="muted">—</span>}</td>
               <td className="small">{d.created_by_name}<div className="item-code">{fmtDateTime(d.created_at)}</div>
                 {d.updated_at && <div className="item-code" style={{ color: 'var(--td-warning, #b45309)' }}>Sửa: {d.updated_by_name} · {fmtDateTime(d.updated_at)}</div>}</td>
               <td>{actions(d)}</td>
@@ -306,6 +334,8 @@ function ReceiptOpen({ id, mode, setMode, canEdit, onClose }: { id: number; mode
   if (!doc) return <Modal title={`Phiếu nhập #${id}`} onClose={onClose}>{r.error ? <div className="notice danger">{r.error}</div>
     : r.loading ? <Loading /> : <div className="notice warning">Chưa xem được chi tiết phiếu #{id}. Máy chủ cần chạy bản cập nhật SQL mới nhất (setup.sql).</div>}</Modal>;
   const lines = doc.lines ?? [];
+  const hasLot = lines.some(l => l.lot_no);
+  const total = lines.reduce((a, l) => a + Number(l.amount ?? 0), 0);
   if (mode === 'edit') return <EditReceiptModal doc={doc} onClose={onClose} />;
   if (mode === 'delete') return (
     <ReasonModal title={`Xóa phiếu nhập #${doc.id}`} label="Lý do xóa (không bắt buộc)" required={false} confirmText="Xóa phiếu & trừ tồn" tone="danger" busy={busy}
@@ -330,14 +360,16 @@ function ReceiptOpen({ id, mode, setMode, canEdit, onClose }: { id: number; mode
       {doc.note && <p className="small" style={{ marginTop: 0 }}>Ghi chú: {doc.note}</p>}
       {doc.updated_at && <p className="small" style={{ marginTop: 0, color: 'var(--td-warning)' }}>Đã sửa bởi {doc.updated_by_name} lúc {fmtDateTime(doc.updated_at)}</p>}
       <div className="table-wrap cards-sm"><table className="data">
-        <thead><tr><th>Vật tư</th><th className="num">SL nhập</th><th className="num">Quy ra</th><th>Lô</th><th>Hạn dùng</th></tr></thead>
+        <thead><tr><th>Vật tư</th><th className="num">SL nhập</th><th className="num">Đơn giá</th><th className="num">Thành tiền</th>{hasLot && <th>Lô</th>}<th>Hạn dùng</th></tr></thead>
         <tbody>{lines.map(ln => (
           <tr key={ln.id}>
             <td><span className="item-name">{ln.item_name}</span> <span className="item-code">{ln.item_code}</span></td>
             <td className="num" title={`Ghi trên phiếu: ${fmtQty(ln.input_qty)} ${ln.input_unit}`}>{U(ln.qty, ln.item_id, ln.unit)}</td>
-            <td className="num">{fmtQty(ln.qty)} {ln.unit}</td>
-            <td className="mono small">{ln.lot_no || '—'}</td><td className="small">{fmtDate(ln.expiry_date)}</td>
+            <td className="num">{ln.unit_price != null ? <>{fmtMoney(ln.unit_price)}<span className="muted small">/{ln.input_unit}</span></> : '—'}</td>
+            <td className="num">{ln.amount != null ? fmtMoney(ln.amount) : '—'}</td>
+            {hasLot && <td className="mono small">{ln.lot_no || '—'}</td>}<td className="small">{fmtDate(ln.expiry_date)}</td>
           </tr>))}</tbody>
+        {total > 0 && <tfoot><tr><td colSpan={3} className="num"><b>Tổng tiền phiếu</b></td><td className="num"><b>{fmtMoney(total)}</b></td><td colSpan={hasLot ? 2 : 1} /></tr></tfoot>}
       </table></div>
     </Modal>
   );
@@ -354,7 +386,9 @@ function EditReceiptModal({ doc, onClose }: { doc: ReceiptDoc; onClose: () => vo
   const ready = lines ?? (items.data ? (doc.lines ?? []).map(ln => {
     const it = byId.get(ln.item_id);
     const purchase = Boolean(it?.purchase_unit && ln.input_unit === it.purchase_unit);
-    return { key: seq++, item_id: ln.item_id, qty: String(purchase ? ln.input_qty : ln.qty), unit_mode: purchase ? 'purchase' : 'base', lot_no: ln.lot_no, expiry_date: ln.expiry_date ?? '' } as Line;
+    // Đơn giá lưu theo đơn vị ghi trên phiếu → đổi về đơn vị tính giá của form (vật tư quy đổi: theo hộp)
+    const p = ln.unit_price == null ? '' : String(Math.round(Number(ln.unit_price) * (hasPack(it) && !purchase ? Number(it!.purchase_factor) : 1)));
+    return { key: seq++, item_id: ln.item_id, qty: String(purchase ? ln.input_qty : ln.qty), unit_mode: purchase ? 'purchase' : 'base', lot_no: ln.lot_no, expiry_date: ln.expiry_date ?? '', price: p } as Line;
   }) : null);
   const setLines = (fn: (ls: Line[]) => Line[]) => setLinesState(fn(ready ?? []));
   const { run, busy } = useAction();

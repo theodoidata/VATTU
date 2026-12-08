@@ -352,6 +352,16 @@ await ok('BGĐ thêm nhóm mới; trùng tên bị chặn', async () => {
   assert(/Đã có nhóm/.test(m), m);
 });
 await err('Kho Hạ Long không thêm nhóm', () => call(U(3), 'create_group', { name: 'X' }), 'Sửa tên nhóm');
+await ok('Phiếu nhập có đơn giá → thành tiền + tổng tiền; sửa phiếu giữ đơn giá', async () => {
+  const id = (await db.query('select id from items where not track_lot and purchase_unit is null and active order by id limit 1')).rows[0].id;
+  const r = await call(U(2), 'record_receipt', { branch_id: 5, lines: [{ item_id: id, qty: 3, unit_mode: 'base', unit_price: 125000 }] });
+  let d = (await call(U(2), 'list_receipts', { id: r.id }))[0];
+  assert(Number(d.total_amount) === 375000, 'tổng ' + d.total_amount);
+  assert(Number(d.lines[0].amount) === 375000 && Number(d.lines[0].unit_price) === 125000, JSON.stringify(d.lines[0]));
+  await call(U(1), 'edit_receipt', { id: r.id, lines: [{ item_id: id, qty: 4, unit_mode: 'base', unit_price: 100000 }] });
+  d = (await call(U(1), 'list_receipts', { id: r.id }))[0];
+  assert(Number(d.total_amount) === 400000, 'sau sửa ' + d.total_amount);
+});
 await ok('Không có tồn âm', async () => assert(Number((await db.query('select count(*) c from stock_lots where qty<0')).rows[0].c) === 0));
 await ok('Sổ kho khớp tồn từng lô', async () => {
   const bal = (await db.query(`select count(*) c from (select l.id from stock_lots l left join movements m on m.lot_id=l.id

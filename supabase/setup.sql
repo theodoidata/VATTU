@@ -182,6 +182,9 @@ create table if not exists receipt_lines (
   lot_no       text not null default '',
   expiry_date  date
 );
+-- Đơn giá theo đơn vị ghi trên phiếu (input_unit) và thành tiền của dòng nhập
+alter table receipt_lines add column if not exists unit_price numeric(14,2) check (unit_price >= 0);
+alter table receipt_lines add column if not exists amount numeric(16,2);
 
 create table if not exists transfers (
   id              bigserial primary key,
@@ -892,7 +895,7 @@ begin
   returning id into v_doc;
 
   for l in select * from jsonb_to_recordset(p->'lines')
-             as x(item_id int, qty numeric, unit_mode text, lot_no text, expiry_date date, new_item jsonb)
+             as x(item_id int, qty numeric, unit_mode text, lot_no text, expiry_date date, new_item jsonb, unit_price numeric)
   loop
     -- Vật tư mới gõ tay (chưa có trong danh mục) → tự tạo trong danh mục rồi nhập kho
     if l.item_id is null and l.new_item is not null then
@@ -916,8 +919,11 @@ begin
       raise exception '% — lô % đã hết hạn (%), không nhập kho.',
         app.item_label(v_item.id), v_lot, to_char(l.expiry_date, 'DD/MM/YYYY');
     end if;
-    insert into receipt_lines (doc_id, item_id, qty, input_qty, input_unit, lot_no, expiry_date)
-    values (v_doc, v_item.id, v_qty, l.qty, v_unit, v_lot, l.expiry_date);
+    if l.unit_price is not null and l.unit_price < 0 then
+      raise exception '% — đơn giá không được âm.', app.item_label(v_item.id);
+    end if;
+    insert into receipt_lines (doc_id, item_id, qty, input_qty, input_unit, lot_no, expiry_date, unit_price, amount)
+    values (v_doc, v_item.id, v_qty, l.qty, v_unit, v_lot, l.expiry_date, l.unit_price, round(l.qty * l.unit_price));
     perform app.add_stock(v_branch, v_item.id, v_lot, l.expiry_date, v_qty, 'receipt', v_date,
                           'Nhập kho #' || v_doc, 'receipt', v_doc);
   end loop;
@@ -1106,7 +1112,7 @@ begin
 
   -- Dòng mới, quy về đơn vị dùng
   for l in select * from jsonb_to_recordset(p->'lines')
-             as x(item_id int, qty numeric, unit_mode text, lot_no text, expiry_date date)
+             as x(item_id int, qty numeric, unit_mode text, lot_no text, expiry_date date, unit_price numeric)
   loop
     select * into v_item from items where id = l.item_id;
     if v_item.id is null then raise exception 'Dòng nhập kho chưa chọn vật tư.'; end if;
@@ -1121,7 +1127,8 @@ begin
       raise exception '% bắt buộc nhập số lô và hạn sử dụng.', app.item_label(v_item.id);
     end if;
     v_new := v_new || jsonb_build_object('item_id', v_item.id, 'qty', v_qty, 'input_qty', l.qty,
-                                         'input_unit', v_unit, 'lot_no', v_lot, 'expiry_date', l.expiry_date);
+                                         'input_unit', v_unit, 'lot_no', v_lot, 'expiry_date', l.expiry_date,
+                                         'unit_price', l.unit_price, 'amount', round(l.qty * l.unit_price));
   end loop;
 
   -- Chênh lệch theo vật tư + lô + hạn dùng
@@ -1151,9 +1158,10 @@ begin
   end loop;
 
   delete from receipt_lines where doc_id = d.id;
-  insert into receipt_lines (doc_id, item_id, qty, input_qty, input_unit, lot_no, expiry_date)
-  select d.id, item_id, qty, input_qty, input_unit, lot_no, expiry_date
-    from jsonb_to_recordset(v_new) as x(item_id int, qty numeric, input_qty numeric, input_unit text, lot_no text, expiry_date date);
+  insert into receipt_lines (doc_id, item_id, qty, input_qty, input_unit, lot_no, expiry_date, unit_price, amount)
+  select d.id, item_id, qty, input_qty, input_unit, lot_no, expiry_date, unit_price, amount
+    from jsonb_to_recordset(v_new) as x(item_id int, qty numeric, input_qty numeric, input_unit text, lot_no text, expiry_date date,
+                                         unit_price numeric, amount numeric);
   update receipt_docs
      set receipt_date = v_date,
          supplier = nullif(trim(coalesce(p->>'supplier', '')), ''),
@@ -1290,6 +1298,7 @@ begin
              'updated_by_name', app.person(d.updated_by),
              -- Danh sách chỉ gửi bản tóm tắt (số dòng + vài tên đầu) để đỡ tốn dữ liệu; chi tiết lấy khi mở phiếu
              'line_count', (select count(*) from receipt_lines rl where rl.doc_id = d.id),
+             'total_amount', (select sum(rl.amount) from receipt_lines rl where rl.doc_id = d.id),
              'preview', (select string_agg(x.name, ', ') from (select i.name from receipt_lines rl join items i on i.id = rl.item_id
                           where rl.doc_id = d.id order by rl.id limit 3) x))
            || case when v_lines then jsonb_build_object(
