@@ -1,10 +1,23 @@
 import { useMemo, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, BranchSelect, Empty, Loading, PageHeader, StockBadge, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
 import { STOCK_LEVEL, TRANSFER_STATUS, addDays, fmtDate, fmtDateTime, fmtQty, fmtUnits, norm, stockLevel } from '../lib/format';
 import type { MatrixRow, StockRow, Transfer, TransferStatus } from '../lib/types';
-import { exportExcel, sheet } from '../lib/excel';
+import { exportExcel, sheet, type ExcelSheet } from '../lib/excel';
+import { printSheets } from '../lib/print';
+
+/** In báo cáo bằng đúng các cột của file Excel (bỏ các cột "Tối thiểu …" cho vừa khổ giấy) */
+const REPORT_TITLES: [string, string][] = [['Ton-kho-cac-chi-nhanh', 'Báo cáo tồn kho theo chi nhánh'], ['Ton-kho-', 'Báo cáo tồn kho'],
+  ['Lich-su-dieu-chuyen', 'Báo cáo lịch sử điều chuyển'], ['Xuat-dung', 'Báo cáo xuất dùng']];
+// Cột chi tiết chỉ cần trong Excel, bỏ khi in để bảng vừa trang giấy
+const PRINT_SKIP = new Set(['Mã VT', 'Lô gửi', 'Lô', 'Người duyệt', 'Người gửi', 'Ngày gửi', 'Người nhận', 'Ngày nhận']);
+function printReport(fileName: string, sheets: ExcelSheet[]) {
+  const title = REPORT_TITLES.find(([k]) => fileName.startsWith(k))?.[1] ?? 'Báo cáo';
+  const d = (fileName.match(/\d{4}-\d{2}-\d{2}/g) ?? []).map(fmtDate);
+  const sub = d.length === 2 ? `Từ ngày ${d[0]} đến ngày ${d[1]}` : d.length === 1 ? `Ngày ${d[0]}` : '';
+  printSheets(title, sub, sheets.map(x => ({ ...x, columns: x.columns.filter(c => !c.header.startsWith('Tối thiểu ') && !PRINT_SKIP.has(c.header)) })));
+}
 
 type Tab = 'stock' | 'transfers' | 'usage';
 
@@ -28,10 +41,12 @@ export default function ReportsPage() {
   );
 }
 
-function ExportBtn({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+function ExportBtn({ onClick, disabled }: { onClick: (print?: boolean) => void; disabled?: boolean }) {
   const { has } = useApp();
-  if (!has('inv_report_export')) return null;
-  return <button className="btn" disabled={disabled} onClick={onClick}><Download size={16} /> Xuất Excel</button>;
+  return <>
+    <button className="btn hide-mobile" disabled={disabled} onClick={() => onClick(true)}><Printer size={16} /> In</button>
+    {has('inv_report_export') && <button className="btn" disabled={disabled} onClick={() => onClick()}><Download size={16} /> Xuất Excel</button>}
+  </>;
 }
 
 function StockMatrix() {
@@ -52,7 +67,7 @@ function StockMatrix() {
     const lv = stockLevel(c.usable, c.min);
     return lv === 'out' ? 'cell-out' : lv === 'below' ? 'cell-below' : lv === 'low' ? 'cell-low' : '';
   };
-  const doExport = () => exportExcel(`Ton-kho-cac-chi-nhanh-${today}`, [
+  const doExport = (print?: boolean) => (print ? printReport : exportExcel)(`Ton-kho-cac-chi-nhanh-${today}`, [
     sheet('Tồn theo chi nhánh', rows, [
       { header: 'Mã', get: r => r.code, width: 12 }, { header: 'Vật tư', get: r => r.name, width: 40 },
       { header: 'Nhóm', get: r => r.group_name, width: 22 }, { header: 'ĐVT', get: r => r.unit, width: 8 },
@@ -89,7 +104,7 @@ function OwnStock() {
   const s = useRpc<StockRow[]>('report_stock', {});
   const name = session.profile?.branch_name;
   const pgO = usePaged(s.data ?? []);
-  const doExport = () => exportExcel(`Ton-kho-${name}-${today}`, [sheet('Tồn ' + name, s.data ?? [], [
+  const doExport = (print?: boolean) => (print ? printReport : exportExcel)(`Ton-kho-${name}-${today}`, [sheet('Tồn ' + name, s.data ?? [], [
     { header: 'Mã', get: r => r.code, width: 12 }, { header: 'Vật tư', get: r => r.name, width: 40 }, { header: 'Nhóm', get: r => r.group_name, width: 22 },
     { header: 'ĐVT', get: r => r.unit, width: 8 }, { header: 'Tồn', get: r => Number(r.qty), width: 10 }, { header: 'Còn dùng được', get: r => Number(r.usable_qty), width: 14 },
     { header: 'Tối thiểu', get: r => Number(r.min_qty), width: 10 }, { header: 'Trạng thái', get: r => STOCK_LEVEL[stockLevel(r.usable_qty, r.min_qty)].label, width: 16 },
@@ -125,7 +140,7 @@ function TransferReport() {
   const rows = (t.data ?? []).filter(x => !status || x.status === status);
   const flat = rows.flatMap(x => x.lines.map(l => ({ t: x, l })));
   const pgT = usePaged(flat, [status, branch, r.from, r.to]);
-  const doExport = () => exportExcel(`Lich-su-dieu-chuyen-${r.from}-${r.to}`, [sheet('Điều chuyển', flat, [
+  const doExport = (print?: boolean) => (print ? printReport : exportExcel)(`Lich-su-dieu-chuyen-${r.from}-${r.to}`, [sheet('Điều chuyển', flat, [
     { header: 'Mã phiếu', get: x => x.t.code, width: 16 }, { header: 'Ngày tạo', get: x => fmtDateTime(x.t.requested_at), width: 18 },
     { header: 'CN xin (A)', get: x => x.t.to_branch_name, width: 14 }, { header: 'CN cấp (B)', get: x => x.t.from_branch_name, width: 14 },
     { header: 'Trạng thái', get: x => TRANSFER_STATUS[x.t.status].label, width: 18 },
@@ -190,7 +205,7 @@ function UsageReport() {
   const days = Math.max(1, Math.round((Date.parse(r.to) - Date.parse(r.from)) / 86400000) + 1);
   const pgS = usePaged(sum, [branch, r.from, r.to]);
   const pgD = usePaged(data, [branch, r.from, r.to]);
-  const doExport = () => exportExcel(`Xuat-dung-${r.from}-${r.to}`, [
+  const doExport = (print?: boolean) => (print ? printReport : exportExcel)(`Xuat-dung-${r.from}-${r.to}`, [
     sheet('Tổng hợp', sum, [
       { header: 'Mã', get: x => x.item_code, width: 12 }, { header: 'Vật tư', get: x => x.item_name, width: 40 }, { header: 'Nhóm', get: x => x.group_name, width: 22 }, { header: 'ĐVT', get: x => x.unit, width: 8 },
       ...shownBranches.map(b => ({ header: b.name, get: (x: typeof sum[number]) => x.by[b.id] ?? 0, width: 12 })),

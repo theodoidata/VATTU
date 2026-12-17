@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Send, Check, X, PackageCheck, Truck, Lightbulb, Download, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Trash2, Send, Check, X, PackageCheck, Truck, Lightbulb, Download, ChevronLeft, ChevronRight, Printer } from 'lucide-react';
+import { esc, printPage } from '../lib/print';
 import { useApp, type AppCtx } from '../lib/app-context';
 import { Badge, Empty, Field, ItemPicker, ItemQtyInput, Loading, UnitCell, useIsMobile, Modal, PageHeader, ReasonModal, DeleteDocButton, useAction, useRpc, usePaged, useUnits } from '../components/ui';
 import { TRANSFER_STATUS, fmtDate, fmtDateTime, fmtQty, fmtUnits, hasPack } from '../lib/format';
@@ -508,6 +509,26 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
   ];
   const currentIdx = steps.findIndex(x => !x.done);
   const bad = s === 'rejected' || s === 'cancelled';
+  const doPrint = () => {
+    const rec = s === 'received';
+    const rows = t.lines.map((l, i) => `<tr><td class="num">${i + 1}</td><td>${esc(l.item_code)}</td><td>${esc(l.item_name)}</td>
+      <td class="num">${esc(U(l.qty_requested, l.item_id, l.unit))}</td><td class="num">${l.qty_approved == null ? '' : esc(U(l.qty_approved, l.item_id, l.unit))}</td>
+      ${rec ? `<td class="num">${esc(U(l.qty_received ?? l.qty_approved, l.item_id, l.unit))}</td>` : ''}
+      <td>${esc(l.lots.map(x => `${x.lot_no || '—'}${x.expiry_date ? ' (HSD ' + fmtDate(x.expiry_date) + ')' : ''} ×${U(x.qty, l.item_id, l.unit)}`).join('; '))}</td></tr>`).join('');
+    printPage({
+      title: 'Phiếu điều chuyển vật tư', subtitle: `Số ${t.code} · ngày ${fmtDate(t.requested_at)}`, branch: t.from_branch_name,
+      meta: [
+        ['Bên cấp hàng (B)', t.from_branch_name], ['Bên nhận hàng (A)', t.to_branch_name],
+        ['Loại', t.kind === 'push' ? 'Cấp hàng chủ động' : 'Yêu cầu điều chuyển'], ['Trạng thái', TRANSFER_STATUS[s].label],
+        ['Người tạo', `${t.requested_by_name ?? ''} · ${fmtDateTime(t.requested_at)}`], ['Người duyệt', t.approved_by_name ? `${t.approved_by_name} · ${fmtDateTime(t.approved_at)}` : null],
+        ['Người gửi', t.shipped_by_name ? `${t.shipped_by_name} · ${fmtDateTime(t.shipped_at)}` : null], ['Người nhận', t.received_by_name ? `${t.received_by_name} · ${fmtDateTime(t.received_at)}` : null],
+        ...(t.note ? [['Ghi chú', t.note] as [string, string]] : []),
+      ],
+      body: `<table><thead><tr><th class="num">STT</th><th>Mã</th><th>Vật tư</th><th class="num">${t.kind === 'push' ? 'Cấp' : 'Yêu cầu'}</th><th class="num">Duyệt cấp</th>${rec ? '<th class="num">Thực nhận</th>' : ''}<th>Lô đã gửi</th></tr></thead><tbody>${rows}</tbody></table>`
+        + (t.receive_note ? `<p>Ghi chú khi nhận: ${esc(t.receive_note)}</p>` : ''),
+      signatures: ['Người lập phiếu', `Bên cấp (${t.from_branch_name})`, `Bên nhận (${t.to_branch_name})`],
+    });
+  };
 
   return (
     <Modal size="wide" onClose={onClose} title={<>{t.code} <Badge tone={TRANSFER_STATUS[s].tone}>{TRANSFER_STATUS[s].label}</Badge>{t.awaiting_stock && <> <Badge tone="warning">Chờ hàng về</Badge></>}</>} footer={<>
@@ -515,6 +536,7 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
       {(s === 'pending' || s === 'approved') && has('inv_transfer_approve') && mine(t.from_branch_id) && <button className="btn btn-danger" disabled={busy} onClick={() => setAsk('reject')}><X size={16} /> Từ chối</button>}
       <DeleteDocButton type="transfer" id={t.id} label={`phiếu ${t.code}`} onDone={onClose} />
       <span className="spacer" />
+      <button className="btn" onClick={doPrint}><Printer size={16} /> In phiếu</button>
       <button className="btn" onClick={onClose}>Đóng</button>
       {s === 'pending' && has('inv_transfer_approve') && mine(t.from_branch_id) &&
         <button className="btn btn-primary" disabled={busy} onClick={() => act('approve', { lines: t.lines.map(l => ({ line_id: l.id, qty_approved: Number(approveQty[l.id] || 0) })) }, 'Đã duyệt yêu cầu')}><Check size={16} /> Duyệt</button>}

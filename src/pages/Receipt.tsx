@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Plus, Trash2, Save, Pencil, Clock, X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Trash2, Save, Pencil, Clock, X, ChevronLeft, ChevronRight, Printer } from 'lucide-react';
+import { esc, printPage } from '../lib/print';
 import { useApp } from '../lib/app-context';
 import { Badge, Empty, Field, ItemPicker, Loading, Modal, PageHeader, QtyInput, ReasonModal, UnitCell, UnitInput, readDraft, useAction, useFormDraft, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
 import { addDays, fmtDate, fmtDateTime, fmtMoney, fmtQty, fmtUnits, hasPack } from '../lib/format';
@@ -337,6 +338,21 @@ function ReceiptOpen({ id, mode, setMode, canEdit, onClose }: { id: number; mode
   const lines = doc.lines ?? [];
   const hasLot = lines.some(l => l.lot_no);
   const total = lines.reduce((a, l) => a + Number(l.amount ?? 0), 0);
+  const doPrint = () => {
+    const rows = lines.map((ln, i) => `<tr><td class="num">${i + 1}</td><td>${esc(ln.item_code)}</td><td>${esc(ln.item_name)}</td>
+      <td class="num">${esc(U(ln.qty, ln.item_id, ln.unit))}</td>
+      <td class="num">${ln.unit_price != null ? esc(fmtMoney(ln.unit_price)) + '/' + esc(ln.input_unit) : ''}</td>
+      <td class="num">${ln.amount != null ? esc(fmtMoney(ln.amount)) : ''}</td>
+      ${hasLot ? `<td>${esc(ln.lot_no)}</td>` : ''}<td>${ln.expiry_date ? esc(fmtDate(ln.expiry_date)) : ''}</td></tr>`).join('');
+    printPage({
+      title: 'Phiếu nhập kho', subtitle: `Số #${doc.id} · ngày ${fmtDate(doc.receipt_date)}`, branch: doc.branch_name,
+      meta: [['Chi nhánh / kho', doc.branch_name], ['Loại nhập', doc.source], ['Nhà cung cấp', doc.supplier], ['Người nhập', `${doc.created_by_name ?? ''} · ${fmtDateTime(doc.created_at)}`],
+        ...(doc.note ? [['Ghi chú', doc.note] as [string, string]] : [])],
+      body: `<table><thead><tr><th class="num">STT</th><th>Mã</th><th>Vật tư</th><th class="num">Số lượng</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th>${hasLot ? '<th>Lô</th>' : ''}<th>Hạn dùng</th></tr></thead>
+        <tbody>${rows}</tbody>${total > 0 ? `<tfoot><tr><td colspan="5" class="num">Tổng tiền phiếu</td><td class="num">${esc(fmtMoney(total))}</td><td colspan="${hasLot ? 2 : 1}"></td></tr></tfoot>` : ''}</table>`,
+      signatures: ['Người lập phiếu', 'Người giao hàng', 'Thủ kho'],
+    });
+  };
   if (mode === 'edit') return <EditReceiptModal doc={doc} onClose={onClose} />;
   if (mode === 'delete') return (
     <ReasonModal title={`Xóa phiếu nhập #${doc.id}`} label="Lý do xóa (không bắt buộc)" required={false} confirmText="Xóa phiếu & trừ tồn" tone="danger" busy={busy}
@@ -349,6 +365,7 @@ function ReceiptOpen({ id, mode, setMode, canEdit, onClose }: { id: number; mode
     <Modal size="wide" title={`Phiếu nhập #${doc.id} · ${fmtDate(doc.receipt_date)}`} onClose={onClose} footer={<>
       {canEdit && <button className="btn btn-danger" onClick={() => setMode('delete')}><Trash2 size={15} /> Xóa phiếu</button>}
       <span className="spacer" />
+      <button className="btn" onClick={doPrint}><Printer size={15} /> In phiếu</button>
       <button className="btn" onClick={onClose}>Đóng</button>
       {canEdit && <button className="btn btn-primary" onClick={() => setMode('edit')}><Pencil size={15} /> Sửa phiếu</button>}
     </>}>
