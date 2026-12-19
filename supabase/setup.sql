@@ -16,7 +16,7 @@ begin
   where schemaname = 'public'
     and tablename not in ('branches','departments','permissions','department_permissions','profiles',
       'user_permission_overrides','item_groups','items','item_branch_settings','stock_lots','usage_docs',
-      'usage_lines','receipt_docs','receipt_lines','transfers','transfer_lines','stocktakes','stocktake_lines','movements');
+      'usage_lines','receipt_docs','receipt_lines','item_prices','transfers','transfer_lines','stocktakes','stocktake_lines','movements');
   if v_other is not null
      or (exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'profiles')
          and not exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'stock_lots')) then
@@ -185,6 +185,19 @@ create table if not exists receipt_lines (
 -- Đơn giá theo đơn vị ghi trên phiếu (input_unit) và thành tiền của dòng nhập
 alter table receipt_lines add column if not exists unit_price numeric(14,2) check (unit_price >= 0);
 alter table receipt_lines add column if not exists amount numeric(16,2);
+
+-- Giá vốn nhập tay trong Danh mục (mỗi lần đổi giá là 1 dòng → giữ được lịch sử)
+-- Để bảng riêng, không để trong items, vì list_items gửi cho mọi người còn giá chỉ BGĐ / Kế toán xem.
+create table if not exists item_prices (
+  id          bigserial primary key,
+  item_id     int not null references items(id) on delete cascade,
+  base_price  numeric(18,6) not null check (base_price > 0),   -- theo đơn vị dùng
+  unit_price  numeric(14,2) not null,                          -- đúng số đã gõ
+  unit        text not null,                                   -- đơn vị của số đã gõ (hộp / cái)
+  created_by  uuid references profiles(id),
+  created_at  timestamptz not null default now()
+);
+create index if not exists item_prices_item on item_prices(item_id);
 
 create table if not exists transfers (
   id              bigserial primary key,
@@ -1267,33 +1280,77 @@ begin
   return jsonb_build_object('ok', true, 'type', v_type, 'id', v_id);
 end $$;
 
--- Giá nhập gần nhất của từng vật tư (lấy từ phiếu nhập có ghi đơn giá)
+-- Giá vốn hiện tại của từng vật tư = giá có NGÀY MỚI NHẤT giữa phiếu nhập và giá gõ tay trong Danh mục
 -- base_price = giá theo ĐƠN VỊ DÙNG; web nhân với quy đổi nếu vật tư nhập theo hộp
 create or replace function public.list_prices(p jsonb default '{}'::jsonb) returns jsonb
 language plpgsql stable security definer set search_path = public, app as $$
 begin
   perform app.require('inv_price_view');
   return (
-    select coalesce(jsonb_object_agg(x.item_id::text, to_jsonb(x) - 'item_id'), '{}'::jsonb)
-      from (select distinct on (rl.item_id) rl.item_id,
-                   rl.unit_price * rl.input_qty / rl.qty as base_price, d.receipt_date, d.supplier
-              from receipt_lines rl join receipt_docs d on d.id = rl.doc_id
-             where rl.unit_price > 0
-             order by rl.item_id, d.receipt_date desc, d.id desc, rl.id desc) x);
+    select coalesce(jsonb_object_agg(x.item_id::text, to_jsonb(x) - 'item_id' - 'at'), '{}'::jsonb)
+      from (select distinct on (u.item_id) u.*
+              from (select rl.item_id, rl.unit_price * rl.input_qty / rl.qty as base_price, d.receipt_date, d.supplier, false as manual, d.created_at as at
+                      from receipt_lines rl join receipt_docs d on d.id = rl.doc_id
+                     where rl.unit_price > 0
+                    union all
+                    select ip.item_id, ip.base_price, (ip.created_at at time zone 'Asia/Ho_Chi_Minh')::date, null, true, ip.created_at
+                      from item_prices ip) u
+             order by u.item_id, u.receipt_date desc, u.at desc) x);
 end $$;
 
--- Lịch sử giá nhập của 1 vật tư (mọi chi nhánh, 50 lần gần nhất)
+-- Lịch sử giá của 1 vật tư: phiếu nhập (mọi chi nhánh) + giá gõ tay, 50 lần gần nhất
 create or replace function public.item_price_history(p jsonb) returns jsonb
 language plpgsql stable security definer set search_path = public, app as $$
 begin
   perform app.require('inv_price_view');
   return (
-    select coalesce(jsonb_agg(to_jsonb(x) order by x.receipt_date desc, x.doc_id desc, x.line_id desc), '[]'::jsonb)
-      from (select rl.id as line_id, d.id as doc_id, d.receipt_date, app.branch_name(d.branch_id) as branch_name, d.supplier,
-                   rl.input_qty, rl.input_unit, rl.unit_price
-              from receipt_lines rl join receipt_docs d on d.id = rl.doc_id
-             where rl.item_id = (p->>'item_id')::int and rl.unit_price > 0
-             order by d.receipt_date desc, d.id desc, rl.id desc limit 50) x);
+    select coalesce(jsonb_agg(to_jsonb(x) - 'at' order by x.receipt_date desc, x.at desc), '[]'::jsonb)
+      from (select * from (
+              select rl.id as line_id, d.id as doc_id, d.receipt_date, app.branch_name(d.branch_id) as branch_name, d.supplier,
+                     rl.input_qty, rl.input_unit, rl.unit_price, false as manual, app.person(d.created_by) as by_name, d.created_at as at
+                from receipt_lines rl join receipt_docs d on d.id = rl.doc_id
+               where rl.item_id = (p->>'item_id')::int and rl.unit_price > 0
+              union all
+              select ip.id, null, (ip.created_at at time zone 'Asia/Ho_Chi_Minh')::date, null, null,
+                     null, ip.unit, ip.unit_price, true, app.person(ip.created_by), ip.created_at
+                from item_prices ip where ip.item_id = (p->>'item_id')::int) u
+             order by u.receipt_date desc, u.at desc limit 50) x);
+end $$;
+
+-- Nhập giá vốn trong Danh mục (1 hoặc nhiều vật tư): {lines: [{item_id, unit_price}]}
+-- unit_price theo hộp nếu vật tư có quy đổi, ngược lại theo đơn vị dùng
+create or replace function public.save_item_prices(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, app as $$
+declare v_me profiles := app.me(); r record; n int := 0;
+begin
+  perform app.require('inv_price_view');
+  perform app.require('inv_catalog_manage');
+  for r in select x.item_id, x.unit_price, i.id, i.unit, i.purchase_unit, i.purchase_factor
+             from jsonb_to_recordset(p->'lines') as x(item_id int, unit_price numeric)
+             left join items i on i.id = x.item_id loop
+    if r.id is null then raise exception 'Vật tư không còn trong danh mục.'; end if;
+    if coalesce(r.unit_price, 0) <= 0 then raise exception 'Giá vốn phải lớn hơn 0.'; end if;
+    if r.purchase_unit is not null and r.purchase_factor > 1 then
+      insert into item_prices (item_id, base_price, unit_price, unit, created_by)
+      values (r.id, r.unit_price / r.purchase_factor, r.unit_price, r.purchase_unit, v_me.id);
+    else
+      insert into item_prices (item_id, base_price, unit_price, unit, created_by)
+      values (r.id, r.unit_price, r.unit_price, r.unit, v_me.id);
+    end if;
+    n := n + 1;
+  end loop;
+  return jsonb_build_object('count', n);
+end $$;
+
+-- Xóa 1 lần nhập giá tay gõ nhầm (giá trên phiếu nhập thì sửa ở phiếu)
+create or replace function public.delete_item_price(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, app as $$
+begin
+  perform app.require('inv_price_view');
+  perform app.require('inv_catalog_manage');
+  delete from item_prices where id = (p->>'id')::bigint;
+  if not found then raise exception 'Không tìm thấy giá cần xóa.'; end if;
+  return jsonb_build_object('ok', true);
 end $$;
 
 create or replace function public.list_receipts(p jsonb default '{}'::jsonb) returns jsonb

@@ -548,3 +548,7 @@ table.data.fixed-cols th { white-space: normal; line-height: 1.25; }
 .money-in { display: flex; align-items: center; gap: 4px; }
 .money-in > .input { flex: 1 1 0; min-width: 0; width: auto; text-align: right; }
 .money-in > .qp-u { flex: none; width: 52px; font-size: 12px; color: var(--td-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Thanh nhập giá vốn hàng loạt trong Danh mục */
+.price-bar { position: sticky; top: 72px; z-index: 5; padding: 8px 12px; border: 1px solid var(--td-color-primary); border-radius: 10px; background: #eef6ff; }
+@media (max-width: 760px) { .cards-sm td.price-cell { grid-column: 1 / -1; } .price-cell .money-in { width: 100%; } .price-cell .money-in input { flex: 1; min-width: 0; } }

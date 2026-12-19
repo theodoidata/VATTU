@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
-import { Plus, Download, FolderPen, FolderPlus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, Banknote, Download, FolderPen, FolderPlus, Save, Trash2 } from 'lucide-react';
 import { useApp } from '../lib/app-context';
-import { Badge, Chips, Empty, Field, FilterBlock, FilterPanel, GroupList, Loading, Modal, PageHeader, useAction, useIsMobile, usePrices, useRpc, usePaged } from '../components/ui';
+import { Badge, Chips, Empty, Field, FilterBlock, FilterPanel, GroupList, Loading, Modal, MoneyInput, PageHeader, useAction, useIsMobile, usePrices, useRpc, usePaged } from '../components/ui';
 import { fmtDate, fmtMoney, fmtQty, fmtUnits, hasPack, norm } from '../lib/format';
 import type { Item, ItemPrice, PriceHistoryRow } from '../lib/types';
 import { exportExcel, sheet } from '../lib/excel';
@@ -16,6 +16,18 @@ export default function CatalogPage() {
   const canPrice = has('inv_price_view');
   const prices = usePrices();
   const isMobile = useIsMobile();
+  // Nhập giá vốn hàng loạt: cột giá thành ô nhập; giữ số đang gõ khi lọc / sang trang
+  const canPriceEdit = canPrice && has('inv_catalog_manage');
+  const [priceMode, setPriceMode] = useState(false);
+  const [draft, setDraft] = useState<Record<number, string>>({});
+  const { run: runPrice, busy: priceBusy } = useAction();
+  const curPrice = (i: Item) => String(priceOf(i, prices?.[i.id]) ?? '');
+  const priceChanges = (list.data ?? []).filter(i => Number(draft[i.id]) > 0 && draft[i.id] !== curPrice(i));
+  const closePrice = () => { setPriceMode(false); setDraft({}); };
+  const cancelPrice = () => { if (!priceChanges.length || window.confirm(`Bỏ ${priceChanges.length} giá vừa nhập, chưa lưu?`)) closePrice(); };
+  const savePrices = async () => {
+    if (await runPrice('save_item_prices', { lines: priceChanges.map(i => ({ item_id: i.id, unit_price: Number(draft[i.id]) })) }, `Đã lưu giá vốn ${priceChanges.length} vật tư`)) closePrice();
+  };
   const [q, setQ] = useState('');
   const [group, setGroup] = useState<number | ''>('');
   const [editing, setEditing] = useState<Item | 'new' | null>(null);
@@ -25,28 +37,30 @@ export default function CatalogPage() {
   const [lotSel, setLotSel] = useState<'all' | 'yes' | 'no'>('all');
   const [actSel, setActSel] = useState<'all' | 'on' | 'off'>('all');
   const [minSel, setMinSel] = useState<'all' | 'set' | 'none'>('all');
+  const [priceSel, setPriceSel] = useState<'all' | 'yes' | 'no'>('all');
   const hasMin = (i: Item) => Number(i.default_min_qty) > 0 || Object.values(i.mins).some(v => Number(v) > 0);
   const rows = useMemo(() => {
     const n = norm(q.trim());
     return (list.data ?? []).filter(i => (!group || i.group_id === group) && (!n || norm(i.name).includes(n) || norm(i.code).includes(n))
       && (lotSel === 'all' || i.track_lot === (lotSel === 'yes'))
       && (actSel === 'all' || i.active === (actSel === 'on'))
+      && (priceSel === 'all' || Boolean(prices?.[i.id]) === (priceSel === 'yes'))
       && (minSel === 'all' || hasMin(i) === (minSel === 'set')));
-  }, [list.data, q, group, lotSel, actSel, minSel]);
-  const pg = usePaged(rows, [q, group, lotSel, actSel, minSel]);
+  }, [list.data, q, group, lotSel, actSel, minSel, priceSel, prices]);
+  const pg = usePaged(rows, [q, group, lotSel, actSel, minSel, priceSel]);
   const groupCounts = useMemo(() => {
     const m = new Map<number | null, number>();
     for (const i of list.data ?? []) m.set(i.group_id, (m.get(i.group_id) ?? 0) + 1);
     return m;
   }, [list.data]);
-  const activeFilters = [group !== '', lotSel !== 'all', actSel !== 'all', minSel !== 'all'].filter(Boolean).length;
-  const clear = () => { setGroup(''); setLotSel('all'); setActSel('all'); setMinSel('all'); };
+  const activeFilters = [group !== '', lotSel !== 'all', actSel !== 'all', minSel !== 'all', priceSel !== 'all'].filter(Boolean).length;
+  const clear = () => { setGroup(''); setLotSel('all'); setActSel('all'); setMinSel('all'); setPriceSel('all'); };
   const doExport = () => exportExcel('Danh-muc-vat-tu', [sheet('Danh mục', rows, [
     { header: 'Mã', get: i => i.code, width: 12 }, { header: 'Tên vật tư', get: i => i.name, width: 40 }, { header: 'Nhóm', get: i => i.group_name, width: 24 },
     { header: 'ĐV dùng', get: i => i.unit, width: 9 }, { header: 'ĐV nhập', get: i => i.purchase_unit ?? '', width: 9 }, { header: 'Quy đổi', get: i => Number(i.purchase_factor), width: 9 },
     { header: 'Quản lý lô/HSD', get: i => (i.track_lot ? 'Có' : 'Không'), width: 14 }, { header: 'Tối thiểu mặc định', get: i => Number(i.default_min_qty), width: 16 },
-    ...(canPrice ? [{ header: 'Giá nhập gần nhất', get: (i: Item) => priceOf(i, prices?.[i.id]), width: 18 }, { header: 'Giá tính theo', get: (i: Item) => (prices?.[i.id] ? priceUnitOf(i) : ''), width: 12 },
-      { header: 'Ngày nhập gần nhất', get: (i: Item) => (prices?.[i.id] ? fmtDate(prices[i.id].receipt_date) : ''), width: 18 }] : []),
+    ...(canPrice ? [{ header: 'Giá vốn', get: (i: Item) => priceOf(i, prices?.[i.id]), width: 18 }, { header: 'Giá tính theo', get: (i: Item) => (prices?.[i.id] ? priceUnitOf(i) : ''), width: 12 },
+      { header: 'Ngày có giá', get: (i: Item) => (prices?.[i.id] ? fmtDate(prices[i.id].receipt_date) : ''), width: 18 }] : []),
     ...branches.map(b => ({ header: 'Tối thiểu ' + b.name, get: (i: Item) => Number(i.mins[String(b.id)] ?? i.default_min_qty), width: 14 })),
     { header: 'Đang dùng', get: i => (i.active ? 'Có' : 'Ngưng'), width: 10 },
   ])]);
@@ -56,12 +70,14 @@ export default function CatalogPage() {
         actions={<>{has('inv_report_export') && <button className="btn" onClick={doExport}><Download size={16} /> Xuất Excel</button>}
           {has('inv_group_manage') && <button className="btn" onClick={() => setAddGroup(true)}><FolderPlus size={16} /> Thêm nhóm</button>}
           {has('inv_group_manage') && <button className="btn" onClick={() => setGroupsOpen(true)}><FolderPen size={16} /> Sửa tên nhóm</button>}
+          {canPriceEdit && !priceMode && <button className="btn" onClick={() => setPriceMode(true)}><Banknote size={16} /> Nhập giá vốn</button>}
           {canEdit && <button className="btn btn-primary" onClick={() => setEditing('new')}><Plus size={16} /> Thêm vật tư</button>}</>} />
       <div className="list-layout">
       <FilterPanel active={activeFilters} onClear={clear}>
         <FilterBlock title="Nhóm hàng"><GroupList groups={groups} counts={groupCounts} value={group} onChange={setGroup} /></FilterBlock>
         <FilterBlock title="Quản lý lô / HSD"><Chips value={lotSel} onChange={setLotSel} options={[['all', 'Tất cả'], ['yes', 'Có'], ['no', 'Không']] as const} /></FilterBlock>
         <FilterBlock title="Tồn tối thiểu"><Chips value={minSel} onChange={setMinSel} options={[['all', 'Tất cả'], ['set', 'Đã đặt'], ['none', 'Chưa đặt']] as const} /></FilterBlock>
+        {canPrice && <FilterBlock title="Giá vốn"><Chips value={priceSel} onChange={setPriceSel} options={[['all', 'Tất cả'], ['yes', 'Đã có'], ['no', 'Chưa có']] as const} /></FilterBlock>}
         <FilterBlock title="Trạng thái"><Chips value={actSel} onChange={setActSel} options={[['all', 'Tất cả'], ['on', 'Đang dùng'], ['off', 'Ngưng dùng']] as const} /></FilterBlock>
       </FilterPanel>
       <section className="panel">
@@ -69,18 +85,30 @@ export default function CatalogPage() {
           <input className="input" placeholder="Tìm theo mã, tên vật tư (gõ không dấu được)…" value={q} onChange={e => setQ(e.target.value)} />
           <span className="muted small">{rows.length} vật tư</span>
         </div>
+        {priceMode && <div className="toolbar price-bar">
+          <span className="small"><b>Đang nhập giá vốn.</b> Gõ giá vào cột Giá vốn, Enter để xuống dòng dưới. Lọc hoặc sang trang không mất số đã gõ.</span>
+          <span className="spacer" />
+          <button className="btn" onClick={cancelPrice}>Hủy</button>
+          <button className="btn btn-primary" disabled={priceBusy || !priceChanges.length} onClick={() => void savePrices()}><Save size={16} /> Lưu giá{priceChanges.length ? ` (${priceChanges.length})` : ''}</button>
+        </div>}
         {list.loading ? <Loading /> : list.error ? <div className="notice danger">{list.error}</div> : !rows.length ? <Empty>Chưa có vật tư.</Empty> : (
-          <><div className="table-wrap cards-sm"><table className="data fixed-cols" style={canPrice && !isMobile ? { minWidth: 980 } : undefined}>
-            <thead><tr><th style={{ width: 84 }}>Mã</th><th>Tên vật tư</th><th style={{ width: 120 }}>Nhóm</th><th style={{ width: 64 }}>ĐV dùng</th><th style={{ width: 96 }}>ĐV nhập</th>{canPrice && <th className="num" style={{ width: 130 }}>Giá nhập gần nhất</th>}<th style={{ width: 80 }}>Lô / HSD</th><th className="num" style={{ width: 96 }}>Tối thiểu mặc định</th><th style={{ width: 90 }}>Riêng chi nhánh</th></tr></thead>
+          <><div className="table-wrap cards-sm"><table className="data fixed-cols" style={canPrice && !isMobile ? { minWidth: priceMode ? 760 : 980 } : undefined}>
+            <thead><tr><th style={{ width: 84 }}>Mã</th><th>Tên vật tư</th><th style={{ width: 120 }}>Nhóm</th><th style={{ width: 64 }}>ĐV dùng</th><th style={{ width: 96 }}>ĐV nhập</th>{canPrice && <th className="num" style={{ width: priceMode ? 190 : 130 }}>Giá vốn</th>}{!priceMode && <><th style={{ width: 80 }}>Lô / HSD</th><th className="num" style={{ width: 96 }}>Tối thiểu mặc định</th><th style={{ width: 90 }}>Riêng chi nhánh</th></>}</tr></thead>
             <tbody>{pg.shown.map(i => (
               <tr key={i.id} className="clickable" onClick={() => setEditing(i)} style={i.active ? undefined : { opacity: .5 }}>
                 <td className="mono small">{i.code}</td><td className="item-name">{i.name}{!i.active && <> <Badge>Ngưng dùng</Badge></>}</td>
                 <td className="small">{i.group_name}</td><td>{i.unit}</td>
                 <td className="small">{i.purchase_unit ? `${i.purchase_unit} = ${fmtQty(i.purchase_factor)} ${i.unit}` : '—'}</td>
-                {canPrice && <td className="num">{prices?.[i.id] ? <><b>{fmtMoney(priceOf(i, prices[i.id])!)}</b><div className="item-code">/{priceUnitOf(i)} · {fmtDate(prices[i.id].receipt_date)}</div></> : <span className="muted">—</span>}</td>}
+                {canPrice && (priceMode ? <td className="price-cell" style={{ cursor: 'default' }} onClick={e => e.stopPropagation()} onKeyDown={e => {
+                  if (e.key !== 'Enter') return;
+                  const all = [...document.querySelectorAll<HTMLInputElement>('.price-cell input')];
+                  all[all.indexOf(e.target as HTMLInputElement) + 1]?.focus();
+                }}><MoneyInput value={draft[i.id] ?? curPrice(i)} onChange={v => setDraft(d => ({ ...d, [i.id]: v }))} unit={priceUnitOf(i)} /></td> : <td className="num">{prices?.[i.id] ? <><b>{fmtMoney(priceOf(i, prices[i.id])!)}</b><div className="item-code">/{priceUnitOf(i)} · {fmtDate(prices[i.id].receipt_date)}</div></> : <span className="muted">—</span>}</td>)}
+                {!priceMode && <>
                 <td>{i.track_lot ? <Badge tone="primary">Bắt buộc</Badge> : <span className="muted small">Không</span>}</td>
                 <td className="num">{fmtUnits(i.default_min_qty, i, { bare: true })}</td>
                 <td className="small">{Object.keys(i.mins).length ? `${Object.keys(i.mins).length} chi nhánh` : '—'}</td>
+                </>}
               </tr>
             ))}</tbody>
           </table></div>{pg.pager}</>
@@ -89,15 +117,18 @@ export default function CatalogPage() {
       </div>
       {groupsOpen && <GroupsModal counts={groupCounts} onClose={() => setGroupsOpen(false)} />}
       {addGroup && <AddGroupModal onClose={() => setAddGroup(false)} />}
-      {editing && <ItemModal item={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {editing && <ItemModal item={editing === 'new' ? null : editing} price={editing === 'new' ? '' : curPrice(editing)} onClose={() => setEditing(null)} />}
     </>
   );
 }
 
-function ItemModal({ item, onClose }: { item: Item | null; onClose: () => void }) {
+function ItemModal({ item, price, onClose }: { item: Item | null; price: string; onClose: () => void }) {
   const { groups, has, branches, canAct, toast } = useApp();
   const canEdit = has('inv_catalog_manage');
   const canMin = has('inv_min_manage');
+  const canPrice = has('inv_price_view');
+  const [cost, setCost] = useState(price);
+  useEffect(() => setCost(price), [price]);   // xóa giá gõ nhầm trong lịch sử → ô giá về giá còn lại
   const [f, setF] = useState(() => ({
     code: item?.code ?? '', name: item?.name ?? '', group_id: item?.group_id ?? groups[0]?.id ?? null, unit: item?.unit ?? '',
     purchase_unit: item?.purchase_unit ?? '', purchase_factor: String(item?.purchase_factor ?? 1), track_lot: item?.track_lot ?? false,
@@ -113,6 +144,7 @@ function ItemModal({ item, onClose }: { item: Item | null; onClose: () => void }
       const r = await run<{ id: number }>('save_item', { ...f, id: item?.id ?? null });
       if (!r) return;
       id = r.id;
+      if (canPrice && Number(cost) > 0 && cost !== price && !(await run('save_item_prices', { lines: [{ item_id: id, unit_price: Number(cost) }] }))) return;
     }
     if (canMin && id) {
       for (const b of branches) {
@@ -146,6 +178,7 @@ function ItemModal({ item, onClose }: { item: Item | null; onClose: () => void }
           <Field label="Đơn vị nhập (không bắt buộc)"><input className="input" value={f.purchase_unit} onChange={e => up({ purchase_unit: e.target.value })} placeholder="hộp, vỉ…" /></Field>
           <Field label={`1 ${f.purchase_unit || 'đơn vị nhập'} = ? ${f.unit || 'đơn vị dùng'}`}><input className="input" type="number" min={1} value={f.purchase_factor} onChange={e => up({ purchase_factor: e.target.value })} /></Field>
           <Field label={`Tồn tối thiểu mặc định (${f.unit || 'đv dùng'})`}><input className="input" type="number" min={0} value={f.default_min_qty} onChange={e => up({ default_min_qty: e.target.value })} /></Field>
+          {canPrice && <Field label={`Giá vốn (đ/${f.purchase_unit && Number(f.purchase_factor) > 1 ? f.purchase_unit : f.unit || 'đơn vị dùng'})`}><MoneyInput value={cost} onChange={setCost} style={{ width: '100%' }} /></Field>}
         </div>
         <div className="row" style={{ marginTop: 12, gap: 18 }}>
           <label className="check"><input type="checkbox" checked={f.track_lot} onChange={e => up({ track_lot: e.target.checked })} /> Bắt buộc nhập số lô và hạn sử dụng</label>
@@ -172,18 +205,22 @@ function ItemModal({ item, onClose }: { item: Item | null; onClose: () => void }
   );
 }
 
-/** Lịch sử giá nhập của 1 vật tư (lấy từ các phiếu nhập có ghi đơn giá) */
+/** Lịch sử giá của 1 vật tư: phiếu nhập có ghi đơn giá + giá gõ tay trong Danh mục */
 function PriceHistory({ item }: { item: Item }) {
+  const { has } = useApp();
+  const { run, busy } = useAction();
   const h = useRpc<PriceHistoryRow[]>('item_price_history', { item_id: item.id });
   return (
     <>
-      <h3 style={{ fontSize: 14, margin: '18px 0 8px' }}>Lịch sử giá nhập</h3>
-      {h.loading ? <Loading /> : h.error ? <div className="notice danger">{h.error}</div> : !h.data?.length ? <p className="muted small" style={{ marginTop: 0 }}>Chưa có phiếu nhập nào ghi đơn giá.</p> : (
+      <h3 style={{ fontSize: 14, margin: '18px 0 8px' }}>Lịch sử giá vốn</h3>
+      {h.loading ? <Loading /> : h.error ? <div className="notice danger">{h.error}</div> : !h.data?.length ? <p className="muted small" style={{ marginTop: 0 }}>Chưa có giá nào.</p> : (
         <div className="table-wrap" style={{ maxHeight: 220 }}><table className="data">
-          <thead><tr><th>Ngày</th><th>Nơi nhập</th><th>Nhà cung cấp</th><th className="num">Số lượng</th><th className="num">Đơn giá</th></tr></thead>
+          <thead><tr><th>Ngày</th><th>Nơi nhập</th><th>Nhà cung cấp</th><th className="num">Số lượng</th><th className="num">Giá</th><th style={{ width: 40 }} /></tr></thead>
           <tbody>{h.data.map(r => (
-            <tr key={r.line_id}><td className="nowrap">{fmtDate(r.receipt_date)} <span className="item-code">#{r.doc_id}</span></td><td className="small">{r.branch_name}</td><td className="small">{r.supplier || '—'}</td>
-              <td className="num">{fmtQty(r.input_qty)} {r.input_unit}</td><td className="num"><b>{fmtMoney(r.unit_price)}</b><span className="item-code">/{r.input_unit}</span></td></tr>
+            <tr key={(r.manual ? 'm' : 'r') + r.line_id}><td className="nowrap">{fmtDate(r.receipt_date)} {r.doc_id && <span className="item-code">#{r.doc_id}</span>}</td><td className="small">{r.manual ? <>Nhập tay <span className="item-code">{r.by_name}</span></> : r.branch_name}</td><td className="small">{r.supplier || '—'}</td>
+              <td className="num">{r.manual ? '—' : <>{fmtQty(r.input_qty)} {r.input_unit}</>}</td><td className="num"><b>{fmtMoney(r.unit_price)}</b><span className="item-code">/{r.input_unit}</span></td>
+              <td>{r.manual && has('inv_catalog_manage') && <button className="btn btn-ghost btn-sm icon-only" disabled={busy} title="Xóa giá gõ nhầm" aria-label="Xóa giá này"
+                onClick={() => { if (window.confirm(`Xóa giá ${fmtMoney(r.unit_price)} nhập tay ngày ${fmtDate(r.receipt_date)}?`)) void run('delete_item_price', { id: r.line_id }, 'Đã xóa giá'); }}><Trash2 size={14} /></button>}</td></tr>
           ))}</tbody>
         </table></div>
       )}

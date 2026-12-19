@@ -157,6 +157,19 @@ create table if not exists receipt_lines (
 alter table receipt_lines add column if not exists unit_price numeric(14,2) check (unit_price >= 0);
 alter table receipt_lines add column if not exists amount numeric(16,2);
 
+-- Giá vốn nhập tay trong Danh mục (mỗi lần đổi giá là 1 dòng → giữ được lịch sử)
+-- Để bảng riêng, không để trong items, vì list_items gửi cho mọi người còn giá chỉ BGĐ / Kế toán xem.
+create table if not exists item_prices (
+  id          bigserial primary key,
+  item_id     int not null references items(id) on delete cascade,
+  base_price  numeric(18,6) not null check (base_price > 0),   -- theo đơn vị dùng
+  unit_price  numeric(14,2) not null,                          -- đúng số đã gõ
+  unit        text not null,                                   -- đơn vị của số đã gõ (hộp / cái)
+  created_by  uuid references profiles(id),
+  created_at  timestamptz not null default now()
+);
+create index if not exists item_prices_item on item_prices(item_id);
+
 create table if not exists transfers (
   id              bigserial primary key,
   code            text unique,

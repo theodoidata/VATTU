@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Plus, Trash2, Save, Pencil, Clock, X, ChevronLeft, ChevronRight, Printer } from 'lucide-react';
 import { esc, printPage } from '../lib/print';
 import { useApp } from '../lib/app-context';
-import { Badge, Empty, Field, ItemPicker, Loading, Modal, PageHeader, QtyInput, ReasonModal, UnitCell, UnitInput, readDraft, useAction, useFormDraft, usePrices, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
+import { Badge, Empty, Field, ItemPicker, Loading, Modal, MoneyInput, PageHeader, QtyInput, ReasonModal, UnitCell, UnitInput, readDraft, useAction, useFormDraft, usePrices, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
 import { addDays, fmtDate, fmtDateTime, fmtMoney, fmtQty, fmtUnits, hasPack } from '../lib/format';
 import type { Item, ItemPrice, ReceiptDoc } from '../lib/types';
 
@@ -51,19 +51,7 @@ function LastPriceHint({ l, it, prices }: { l: Line; it?: Item; prices: Record<s
   const last = lastPrice(it, prices);
   if (!it || !last) return null;
   const d = fmtDate(prices![it.id].receipt_date);
-  return <div className="item-code" title={`Giá nhập gần nhất, ngày ${d}`}>{l.price === last ? `Giá lần trước ${d}` : `Lần trước: ${fmtMoney(Number(last))}`}</div>;
-}
-
-/** Ô nhập tiền: hiện 1.250.000, lưu số */
-function MoneyInput({ value, onChange, unit, style }: { value?: string; onChange: (v: string) => void; unit?: string; style?: React.CSSProperties }) {
-  const shown = value ? new Intl.NumberFormat('vi-VN').format(Number(value)) : '';
-  return (
-    <span className="money-in" style={style}>
-      <input className="input sm" inputMode="numeric" placeholder="0" value={shown} onChange={e => onChange(e.target.value.replace(/\D/g, ''))} />
-      {/* luôn giữ chỗ cho đơn vị → ô giá bằng nhau dù đã / chưa chọn vật tư */}
-      <span className="qp-u" title={unit ? `đ/${unit}` : undefined}>{unit ? `đ/${unit}` : ''}</span>
-    </span>
-  );
+  return <div className="item-code" title={`Giá vốn gần nhất, ngày ${d}`}>{l.price === last ? `Giá lần trước ${d}` : `Lần trước: ${fmtMoney(Number(last))}`}</div>;
 }
 
 type Head = { date: string; supplier: string; source: string; note: string };

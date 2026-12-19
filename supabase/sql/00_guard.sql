@@ -11,7 +11,7 @@ begin
   where schemaname = 'public'
     and tablename not in ('branches','departments','permissions','department_permissions','profiles',
       'user_permission_overrides','item_groups','items','item_branch_settings','stock_lots','usage_docs',
-      'usage_lines','receipt_docs','receipt_lines','transfers','transfer_lines','stocktakes','stocktake_lines','movements');
+      'usage_lines','receipt_docs','receipt_lines','item_prices','transfers','transfer_lines','stocktakes','stocktake_lines','movements');
   if v_other is not null
      or (exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'profiles')
          and not exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'stock_lots')) then

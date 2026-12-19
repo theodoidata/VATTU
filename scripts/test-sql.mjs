@@ -378,6 +378,27 @@ await ok('Giá nhập gần nhất + lịch sử giá trong danh mục (kể c�
   for (const f of ['list_prices', 'item_price_history']) assert(await throws(() => call(U(2), f, { item_id: id })), 'chi nhánh không được xem giá: ' + f);
   assert((await db.query("select enabled from department_permissions dp join departments d on d.id=dp.department_id where d.code='KETOAN' and permission_key='inv_price_view'")).rows[0].enabled, 'kế toán phải có quyền');
 });
+await ok('Giá vốn gõ tay trong danh mục: hàng loạt, theo hộp, phiếu mới hơn thì thắng, xóa giá nhầm', async () => {
+  const mk = async (code, pu, f) => (await db.query('insert into items (code, name, unit, purchase_unit, purchase_factor) values ($1, $1, $2, $3, $4) returning id', [code, 'cái', pu, f])).rows[0].id;
+  const a = await mk('GV-1', 'hộp', 3), b = await mk('GV-2', null, 1);
+  const get = async id => (await call(U(1), 'list_prices', {}))[String(id)];
+  await call(U(1), 'record_receipt', { branch_id: 9, receipt_date: '2026-01-10', lines: [{ item_id: a, qty: 1, unit_mode: 'purchase', unit_price: 90000 }] });
+  assert((await call(U(1), 'save_item_prices', { lines: [{ item_id: a, unit_price: 100000 }, { item_id: b, unit_price: 7000 }] })).count === 2, 'count');
+  let x = await get(a);
+  assert(x.manual && Math.round(Number(x.base_price) * 3) === 100000, JSON.stringify(x));
+  assert(Number((await get(b)).base_price) === 7000, 'b');
+  await call(U(1), 'record_receipt', { branch_id: 9, lines: [{ item_id: b, qty: 1, unit_mode: 'base', unit_price: 8000 }] });
+  x = await get(b); assert(!x.manual && Number(x.base_price) === 8000, 'phiếu mới hơn ' + JSON.stringify(x));
+  const h = await call(U(1), 'item_price_history', { item_id: a });
+  assert(h.length === 2 && h[0].manual && h[0].input_unit === 'hộp' && Number(h[0].unit_price) === 100000, JSON.stringify(h));
+  await call(U(1), 'delete_item_price', { id: h[0].line_id });
+  assert(Math.round(Number((await get(a)).base_price) * 3) === 90000, 'xóa giá tay thì về giá phiếu');
+  assert(await throws(() => call(U(1), 'save_item_prices', { lines: [{ item_id: b, unit_price: 0 }] })), 'giá 0');
+  assert(await throws(() => call(U(2), 'save_item_prices', { lines: [{ item_id: b, unit_price: 1 }] })), 'chi nhánh không được nhập giá');
+  const c = await mk('GV-3', null, 1);
+  await call(U(1), 'save_item_prices', { lines: [{ item_id: c, unit_price: 5 }] });
+  await call(U(1), 'delete_item', { id: c });   // có giá tay vẫn xóa được vật tư
+});
 await ok('Không có tồn âm', async () => assert(Number((await db.query('select count(*) c from stock_lots where qty<0')).rows[0].c) === 0));
 await ok('Sổ kho khớp tồn từng lô', async () => {
   const bal = (await db.query(`select count(*) c from (select l.id from stock_lots l left join movements m on m.lot_id=l.id

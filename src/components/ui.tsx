@@ -150,7 +150,7 @@ export function useRpc<T>(fn: string | null, p: Record<string, unknown> = {}, de
   return { data, error, loading, reload, setData };
 }
 
-/** Giá nhập gần nhất theo vật tư (chỉ tải khi có quyền xem giá) */
+/** Giá vốn hiện tại theo vật tư (chỉ tải khi có quyền xem giá) */
 export function usePrices() {
   const { has } = useApp();
   return useRpc<Record<string, ItemPrice>>(has('inv_price_view') ? 'list_prices' : null).data;
@@ -531,4 +531,16 @@ export function useFormDraft<T>(key: string, data: T, isEmpty: (d: T) => boolean
   const save = () => { const d = { at: new Date().toISOString(), data }; try { localStorage.setItem(key, JSON.stringify(d)); setSaved(d); return true; } catch { return false; } };
   const clear = () => { try { localStorage.removeItem(key); } catch { /* ignore */ } setSaved(null); };
   return { saved, save, clear };
+}
+
+/** Ô nhập tiền: hiện 1.250.000, lưu số */
+export function MoneyInput({ value, onChange, unit, style }: { value?: string; onChange: (v: string) => void; unit?: string; style?: React.CSSProperties }) {
+  const shown = value ? new Intl.NumberFormat('vi-VN').format(Number(value)) : '';
+  return (
+    <span className="money-in" style={style}>
+      <input className="input sm" inputMode="numeric" placeholder="0" value={shown} onChange={e => onChange(e.target.value.replace(/\D/g, ''))} />
+      {/* luôn giữ chỗ cho đơn vị → ô giá bằng nhau dù đã / chưa chọn vật tư */}
+      <span className="qp-u" title={unit ? `đ/${unit}` : undefined}>{unit ? `đ/${unit}` : ''}</span>
+    </span>
+  );
 }
