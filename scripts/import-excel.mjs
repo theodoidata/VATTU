@@ -142,11 +142,17 @@ sql.push(`-- ===================================================================
 -- Chạy lại nhiều lần an toàn: vật tư đã có thì bỏ qua, tồn đầu kỳ chỉ ghi 1 lần.
 -- =====================================================================
 `);
-sql.push('insert into item_groups (code, name, sort_order) values\n' +
-  [...groups.entries()].map(([c, g]) => `  (${q(c)}, ${q(g.name)}, ${g.order})`).join(',\n') + '\non conflict (code) do nothing;\n');
+// Danh mục gốc chỉ nạp 1 lần: chạy lại setup.sql KHÔNG tạo lại nhóm / vật tư đã xóa
+const ONCE = "where not exists (select 1 from app.flags where key = 'excel_opening_stock')";
+sql.push(`-- Cờ đánh dấu "đã nạp dữ liệu Excel" (nằm trong schema app, không bị xóa khi đưa dữ liệu về 0).
+-- Danh mục gốc chỉ nạp 1 lần: chạy lại setup.sql KHÔNG tạo lại nhóm / vật tư đã xóa.
+create table if not exists app.flags (key text primary key, at timestamptz not null default now());
+`);
+sql.push('insert into item_groups (code, name, sort_order)\nselect v.code, v.name, v.sort_order from (values\n' +
+  [...groups.entries()].map(([c, g]) => `  (${q(c)}, ${q(g.name)}, ${g.order})`).join(',\n') + `\n) as v(code, name, sort_order)\n${ONCE}\non conflict (code) do nothing;\n`);
 sql.push('insert into items (code, name, group_id, unit, note)\nselect v.code, v.name, g.id, v.unit, v.note from (values\n' +
   items.map(it => `  (${q(it.code)}, ${q(it.name)}, ${q(it.g)}, ${q(it.unit)}, ${q(it.note)})`).join(',\n') +
-  '\n) as v(code, name, gcode, unit, note)\njoin item_groups g on g.code = v.gcode\non conflict (code) do nothing;\n');
+  `\n) as v(code, name, gcode, unit, note)\njoin item_groups g on g.code = v.gcode\n${ONCE}\non conflict (code) do nothing;\n`);
 sql.push(`-- Cờ đánh dấu "đã nạp tồn đầu kỳ" (nằm trong schema app, không bị xóa khi đưa dữ liệu về 0)
 create table if not exists app.flags (key text primary key, at timestamptz not null default now());
 

@@ -2053,7 +2053,12 @@ update profiles
 -- Chạy lại nhiều lần an toàn: vật tư đã có thì bỏ qua, tồn đầu kỳ chỉ ghi 1 lần.
 -- =====================================================================
 
-insert into item_groups (code, name, sort_order) values
+-- Cờ đánh dấu "đã nạp dữ liệu Excel" (nằm trong schema app, không bị xóa khi đưa dữ liệu về 0).
+-- Danh mục gốc chỉ nạp 1 lần: chạy lại setup.sql KHÔNG tạo lại nhóm / vật tư đã xóa.
+create table if not exists app.flags (key text primary key, at timestamptz not null default now());
+
+insert into item_groups (code, name, sort_order)
+select v.code, v.name, v.sort_order from (values
   ('DC', 'Dụng cụ (Tủ 6N)', 1),
   ('MKH', 'Mũi khoan', 2),
   ('V5D', 'Vật liệu (Tủ 5D)', 3),
@@ -2083,6 +2088,8 @@ insert into item_groups (code, name, sort_order) values
   ('V3N', 'Vật liệu (Tủ 3N)', 27),
   ('T2', 'Kho tầng 2', 28),
   ('MU', 'Multi & vật tư khác', 29)
+) as v(code, name, sort_order)
+where not exists (select 1 from app.flags where key = 'excel_opening_stock')
 on conflict (code) do nothing;
 
 insert into items (code, name, group_id, unit, note)
@@ -2900,6 +2907,7 @@ select v.code, v.name, g.id, v.unit, v.note from (values
   ('MU-203', 'Tay khoan thay', 'MU', 'cái', 'ĐVT chưa ghi trong file Excel')
 ) as v(code, name, gcode, unit, note)
 join item_groups g on g.code = v.gcode
+where not exists (select 1 from app.flags where key = 'excel_opening_stock')
 on conflict (code) do nothing;
 
 -- Cờ đánh dấu "đã nạp tồn đầu kỳ" (nằm trong schema app, không bị xóa khi đưa dữ liệu về 0)
