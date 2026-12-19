@@ -994,6 +994,35 @@ begin
   return jsonb_build_object('ok', true, 'type', v_type, 'id', v_id);
 end $$;
 
+-- Giá nhập gần nhất của từng vật tư (lấy từ phiếu nhập có ghi đơn giá)
+-- base_price = giá theo ĐƠN VỊ DÙNG; web nhân với quy đổi nếu vật tư nhập theo hộp
+create or replace function public.list_prices(p jsonb default '{}'::jsonb) returns jsonb
+language plpgsql stable security definer set search_path = public, app as $$
+begin
+  perform app.require('inv_price_view');
+  return (
+    select coalesce(jsonb_object_agg(x.item_id::text, to_jsonb(x) - 'item_id'), '{}'::jsonb)
+      from (select distinct on (rl.item_id) rl.item_id,
+                   rl.unit_price * rl.input_qty / rl.qty as base_price, d.receipt_date, d.supplier
+              from receipt_lines rl join receipt_docs d on d.id = rl.doc_id
+             where rl.unit_price > 0
+             order by rl.item_id, d.receipt_date desc, d.id desc, rl.id desc) x);
+end $$;
+
+-- Lịch sử giá nhập của 1 vật tư (mọi chi nhánh, 50 lần gần nhất)
+create or replace function public.item_price_history(p jsonb) returns jsonb
+language plpgsql stable security definer set search_path = public, app as $$
+begin
+  perform app.require('inv_price_view');
+  return (
+    select coalesce(jsonb_agg(to_jsonb(x) order by x.receipt_date desc, x.doc_id desc, x.line_id desc), '[]'::jsonb)
+      from (select rl.id as line_id, d.id as doc_id, d.receipt_date, app.branch_name(d.branch_id) as branch_name, d.supplier,
+                   rl.input_qty, rl.input_unit, rl.unit_price
+              from receipt_lines rl join receipt_docs d on d.id = rl.doc_id
+             where rl.item_id = (p->>'item_id')::int and rl.unit_price > 0
+             order by d.receipt_date desc, d.id desc, rl.id desc limit 50) x);
+end $$;
+
 create or replace function public.list_receipts(p jsonb default '{}'::jsonb) returns jsonb
 language plpgsql stable security definer set search_path = public, app as $$
 declare

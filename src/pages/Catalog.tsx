@@ -1,14 +1,21 @@
 import { useMemo, useState } from 'react';
 import { Plus, Download, FolderPen, FolderPlus, Trash2 } from 'lucide-react';
 import { useApp } from '../lib/app-context';
-import { Badge, Chips, Empty, Field, FilterBlock, FilterPanel, GroupList, Loading, Modal, PageHeader, useAction, useRpc, usePaged } from '../components/ui';
-import { fmtQty, fmtUnits, norm } from '../lib/format';
-import type { Item } from '../lib/types';
+import { Badge, Chips, Empty, Field, FilterBlock, FilterPanel, GroupList, Loading, Modal, PageHeader, useAction, useIsMobile, usePrices, useRpc, usePaged } from '../components/ui';
+import { fmtDate, fmtMoney, fmtQty, fmtUnits, hasPack, norm } from '../lib/format';
+import type { Item, ItemPrice, PriceHistoryRow } from '../lib/types';
 import { exportExcel, sheet } from '../lib/excel';
+
+/** Giá theo đơn vị mua: vật tư có quy đổi thì tính theo hộp */
+const priceOf = (i: Item, p?: ItemPrice) => p ? Math.round(Number(p.base_price) * (hasPack(i) ? Number(i.purchase_factor) : 1)) : null;
+const priceUnitOf = (i: Item) => (hasPack(i) ? i.purchase_unit! : i.unit);
 
 export default function CatalogPage() {
   const { groups, has, branches } = useApp();
   const list = useRpc<Item[]>('list_items');
+  const canPrice = has('inv_price_view');
+  const prices = usePrices();
+  const isMobile = useIsMobile();
   const [q, setQ] = useState('');
   const [group, setGroup] = useState<number | ''>('');
   const [editing, setEditing] = useState<Item | 'new' | null>(null);
@@ -38,6 +45,8 @@ export default function CatalogPage() {
     { header: 'Mã', get: i => i.code, width: 12 }, { header: 'Tên vật tư', get: i => i.name, width: 40 }, { header: 'Nhóm', get: i => i.group_name, width: 24 },
     { header: 'ĐV dùng', get: i => i.unit, width: 9 }, { header: 'ĐV nhập', get: i => i.purchase_unit ?? '', width: 9 }, { header: 'Quy đổi', get: i => Number(i.purchase_factor), width: 9 },
     { header: 'Quản lý lô/HSD', get: i => (i.track_lot ? 'Có' : 'Không'), width: 14 }, { header: 'Tối thiểu mặc định', get: i => Number(i.default_min_qty), width: 16 },
+    ...(canPrice ? [{ header: 'Giá nhập gần nhất', get: (i: Item) => priceOf(i, prices?.[i.id]), width: 18 }, { header: 'Giá tính theo', get: (i: Item) => (prices?.[i.id] ? priceUnitOf(i) : ''), width: 12 },
+      { header: 'Ngày nhập gần nhất', get: (i: Item) => (prices?.[i.id] ? fmtDate(prices[i.id].receipt_date) : ''), width: 18 }] : []),
     ...branches.map(b => ({ header: 'Tối thiểu ' + b.name, get: (i: Item) => Number(i.mins[String(b.id)] ?? i.default_min_qty), width: 14 })),
     { header: 'Đang dùng', get: i => (i.active ? 'Có' : 'Ngưng'), width: 10 },
   ])]);
@@ -61,13 +70,14 @@ export default function CatalogPage() {
           <span className="muted small">{rows.length} vật tư</span>
         </div>
         {list.loading ? <Loading /> : list.error ? <div className="notice danger">{list.error}</div> : !rows.length ? <Empty>Chưa có vật tư.</Empty> : (
-          <><div className="table-wrap cards-sm"><table className="data fixed-cols">
-            <thead><tr><th style={{ width: 84 }}>Mã</th><th>Tên vật tư</th><th style={{ width: 120 }}>Nhóm</th><th style={{ width: 64 }}>ĐV dùng</th><th style={{ width: 96 }}>ĐV nhập</th><th style={{ width: 80 }}>Lô / HSD</th><th className="num" style={{ width: 96 }}>Tối thiểu mặc định</th><th style={{ width: 90 }}>Riêng chi nhánh</th></tr></thead>
+          <><div className="table-wrap cards-sm"><table className="data fixed-cols" style={canPrice && !isMobile ? { minWidth: 980 } : undefined}>
+            <thead><tr><th style={{ width: 84 }}>Mã</th><th>Tên vật tư</th><th style={{ width: 120 }}>Nhóm</th><th style={{ width: 64 }}>ĐV dùng</th><th style={{ width: 96 }}>ĐV nhập</th>{canPrice && <th className="num" style={{ width: 130 }}>Giá nhập gần nhất</th>}<th style={{ width: 80 }}>Lô / HSD</th><th className="num" style={{ width: 96 }}>Tối thiểu mặc định</th><th style={{ width: 90 }}>Riêng chi nhánh</th></tr></thead>
             <tbody>{pg.shown.map(i => (
               <tr key={i.id} className="clickable" onClick={() => setEditing(i)} style={i.active ? undefined : { opacity: .5 }}>
                 <td className="mono small">{i.code}</td><td className="item-name">{i.name}{!i.active && <> <Badge>Ngưng dùng</Badge></>}</td>
                 <td className="small">{i.group_name}</td><td>{i.unit}</td>
                 <td className="small">{i.purchase_unit ? `${i.purchase_unit} = ${fmtQty(i.purchase_factor)} ${i.unit}` : '—'}</td>
+                {canPrice && <td className="num">{prices?.[i.id] ? <><b>{fmtMoney(priceOf(i, prices[i.id])!)}</b><div className="item-code">/{priceUnitOf(i)} · {fmtDate(prices[i.id].receipt_date)}</div></> : <span className="muted">—</span>}</td>}
                 <td>{i.track_lot ? <Badge tone="primary">Bắt buộc</Badge> : <span className="muted small">Không</span>}</td>
                 <td className="num">{fmtUnits(i.default_min_qty, i, { bare: true })}</td>
                 <td className="small">{Object.keys(i.mins).length ? `${Object.keys(i.mins).length} chi nhánh` : '—'}</td>
@@ -143,6 +153,7 @@ function ItemModal({ item, onClose }: { item: Item | null; onClose: () => void }
         </div>
         <div style={{ marginTop: 10 }}><Field label="Ghi chú"><input className="input" value={f.note} onChange={e => up({ note: e.target.value })} /></Field></div>
       </fieldset>
+      {item && has('inv_price_view') && <PriceHistory item={item} />}
       {item && (
         <>
           <h3 style={{ fontSize: 14, margin: '18px 0 8px' }}>Tồn tối thiểu riêng từng chi nhánh</h3>
@@ -158,6 +169,25 @@ function ItemModal({ item, onClose }: { item: Item | null; onClose: () => void }
         </>
       )}
     </Modal>
+  );
+}
+
+/** Lịch sử giá nhập của 1 vật tư (lấy từ các phiếu nhập có ghi đơn giá) */
+function PriceHistory({ item }: { item: Item }) {
+  const h = useRpc<PriceHistoryRow[]>('item_price_history', { item_id: item.id });
+  return (
+    <>
+      <h3 style={{ fontSize: 14, margin: '18px 0 8px' }}>Lịch sử giá nhập</h3>
+      {h.loading ? <Loading /> : h.error ? <div className="notice danger">{h.error}</div> : !h.data?.length ? <p className="muted small" style={{ marginTop: 0 }}>Chưa có phiếu nhập nào ghi đơn giá.</p> : (
+        <div className="table-wrap" style={{ maxHeight: 220 }}><table className="data">
+          <thead><tr><th>Ngày</th><th>Nơi nhập</th><th>Nhà cung cấp</th><th className="num">Số lượng</th><th className="num">Đơn giá</th></tr></thead>
+          <tbody>{h.data.map(r => (
+            <tr key={r.line_id}><td className="nowrap">{fmtDate(r.receipt_date)} <span className="item-code">#{r.doc_id}</span></td><td className="small">{r.branch_name}</td><td className="small">{r.supplier || '—'}</td>
+              <td className="num">{fmtQty(r.input_qty)} {r.input_unit}</td><td className="num"><b>{fmtMoney(r.unit_price)}</b><span className="item-code">/{r.input_unit}</span></td></tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
   );
 }
 

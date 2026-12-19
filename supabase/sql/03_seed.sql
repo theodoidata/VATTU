@@ -35,6 +35,7 @@ insert into permissions (key, group_name, label, description, sort_order) values
   ('inv_catalog_manage',    'Danh mục',    'Thêm / sửa danh mục vật tư', null, 60),
   ('inv_min_manage',        'Danh mục',    'Đặt tồn tối thiểu cho chi nhánh', null, 61),
   ('inv_group_manage',      'Danh mục',    'Sửa tên nhóm danh mục', 'Đổi tên các nhóm hàng (Dụng cụ, Vật liệu, File máy…). Mặc định chỉ BGĐ.', 62),
+  ('inv_price_view',        'Danh mục',    'Xem giá nhập vật tư', 'Giá nhập gần nhất và lịch sử giá trong Danh mục; tự điền giá khi nhập kho. Mặc định BGĐ và Kế toán.', 63),
   ('inv_report_view',       'Báo cáo',     'Xem báo cáo chi nhánh mình', null, 70),
   ('inv_report_view_all',   'Báo cáo',     'Xem báo cáo tất cả chi nhánh', null, 71),
   ('inv_report_export',     'Báo cáo',     'Xuất Excel', null, 72),
@@ -64,7 +65,7 @@ select d.id, pm.key,
       'inv_transfer_request','inv_transfer_ship','inv_transfer_receive','inv_stocktake_count','inv_report_view')
     when 'BACSI' then pm.key in ('inv_stock_view','inv_usage_create')
     when 'KETOAN' then pm.key in ('inv_stock_view','inv_stock_view_all','inv_all_branches','inv_receipt_create','inv_receipt_edit',
-      'inv_catalog_manage','inv_report_view','inv_report_view_all','inv_report_export')
+      'inv_catalog_manage','inv_price_view','inv_report_view','inv_report_view_all','inv_report_export')
     else false end
 from departments d cross join permissions pm
 on conflict (department_id, permission_key) do nothing;

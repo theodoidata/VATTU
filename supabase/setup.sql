@@ -1267,6 +1267,35 @@ begin
   return jsonb_build_object('ok', true, 'type', v_type, 'id', v_id);
 end $$;
 
+-- Giá nhập gần nhất của từng vật tư (lấy từ phiếu nhập có ghi đơn giá)
+-- base_price = giá theo ĐƠN VỊ DÙNG; web nhân với quy đổi nếu vật tư nhập theo hộp
+create or replace function public.list_prices(p jsonb default '{}'::jsonb) returns jsonb
+language plpgsql stable security definer set search_path = public, app as $$
+begin
+  perform app.require('inv_price_view');
+  return (
+    select coalesce(jsonb_object_agg(x.item_id::text, to_jsonb(x) - 'item_id'), '{}'::jsonb)
+      from (select distinct on (rl.item_id) rl.item_id,
+                   rl.unit_price * rl.input_qty / rl.qty as base_price, d.receipt_date, d.supplier
+              from receipt_lines rl join receipt_docs d on d.id = rl.doc_id
+             where rl.unit_price > 0
+             order by rl.item_id, d.receipt_date desc, d.id desc, rl.id desc) x);
+end $$;
+
+-- Lịch sử giá nhập của 1 vật tư (mọi chi nhánh, 50 lần gần nhất)
+create or replace function public.item_price_history(p jsonb) returns jsonb
+language plpgsql stable security definer set search_path = public, app as $$
+begin
+  perform app.require('inv_price_view');
+  return (
+    select coalesce(jsonb_agg(to_jsonb(x) order by x.receipt_date desc, x.doc_id desc, x.line_id desc), '[]'::jsonb)
+      from (select rl.id as line_id, d.id as doc_id, d.receipt_date, app.branch_name(d.branch_id) as branch_name, d.supplier,
+                   rl.input_qty, rl.input_unit, rl.unit_price
+              from receipt_lines rl join receipt_docs d on d.id = rl.doc_id
+             where rl.item_id = (p->>'item_id')::int and rl.unit_price > 0
+             order by d.receipt_date desc, d.id desc, rl.id desc limit 50) x);
+end $$;
+
 create or replace function public.list_receipts(p jsonb default '{}'::jsonb) returns jsonb
 language plpgsql stable security definer set search_path = public, app as $$
 declare
@@ -1953,6 +1982,7 @@ insert into permissions (key, group_name, label, description, sort_order) values
   ('inv_catalog_manage',    'Danh mục',    'Thêm / sửa danh mục vật tư', null, 60),
   ('inv_min_manage',        'Danh mục',    'Đặt tồn tối thiểu cho chi nhánh', null, 61),
   ('inv_group_manage',      'Danh mục',    'Sửa tên nhóm danh mục', 'Đổi tên các nhóm hàng (Dụng cụ, Vật liệu, File máy…). Mặc định chỉ BGĐ.', 62),
+  ('inv_price_view',        'Danh mục',    'Xem giá nhập vật tư', 'Giá nhập gần nhất và lịch sử giá trong Danh mục; tự điền giá khi nhập kho. Mặc định BGĐ và Kế toán.', 63),
   ('inv_report_view',       'Báo cáo',     'Xem báo cáo chi nhánh mình', null, 70),
   ('inv_report_view_all',   'Báo cáo',     'Xem báo cáo tất cả chi nhánh', null, 71),
   ('inv_report_export',     'Báo cáo',     'Xuất Excel', null, 72),
@@ -1982,7 +2012,7 @@ select d.id, pm.key,
       'inv_transfer_request','inv_transfer_ship','inv_transfer_receive','inv_stocktake_count','inv_report_view')
     when 'BACSI' then pm.key in ('inv_stock_view','inv_usage_create')
     when 'KETOAN' then pm.key in ('inv_stock_view','inv_stock_view_all','inv_all_branches','inv_receipt_create','inv_receipt_edit',
-      'inv_catalog_manage','inv_report_view','inv_report_view_all','inv_report_export')
+      'inv_catalog_manage','inv_price_view','inv_report_view','inv_report_view_all','inv_report_export')
     else false end
 from departments d cross join permissions pm
 on conflict (department_id, permission_key) do nothing;

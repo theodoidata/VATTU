@@ -29,7 +29,7 @@ const qty = async (b, code) => Number((await db.query(
   'select coalesce(sum(qty),0) q from stock_lots where branch_id=$1 and item_id=(select id from items where code=$2)', [b, code])).rows[0].q);
 
 await ok('get_session BGĐ có đủ quyền', async () => {
-  const s = await call(U(1), 'get_session'); assert(s.permissions.length === 22, 'perm ' + s.permissions.length); assert(s.branches.length === 11);
+  const s = await call(U(1), 'get_session'); assert(s.permissions.length === 23, 'perm ' + s.permissions.length); assert(s.branches.length === 11);
 });
 await ok('get_session kho Hạ Long', async () => {
   const s = await call(U(3), 'get_session'); assert(s.profile.branch_name === 'Hạ Long'); assert(!s.permissions.includes('inv_transfer_approve'));
@@ -361,6 +361,22 @@ await ok('Phiếu nhập có đơn giá → thành tiền + tổng tiền; sửa
   await call(U(1), 'edit_receipt', { id: r.id, lines: [{ item_id: id, qty: 4, unit_mode: 'base', unit_price: 100000 }] });
   d = (await call(U(1), 'list_receipts', { id: r.id }))[0];
   assert(Number(d.total_amount) === 400000, 'sau sửa ' + d.total_amount);
+});
+await ok('Giá nhập gần nhất + lịch sử giá trong danh mục (kể cả quy đổi hộp)', async () => {
+  const id = (await db.query("insert into items (code, name, unit, purchase_unit, purchase_factor) values ('GIA-1', 'Vật tư thử giá', 'cái', 'hộp', 10) returning id")).rows[0].id;
+  const rec = (date, unit_mode, unit_price, supplier) => call(U(1), 'record_receipt', { branch_id: 9, receipt_date: date, supplier, lines: [{ item_id: id, qty: 2, unit_mode, unit_price }] });
+  await rec('2026-01-10', 'purchase', 500000, 'NCC mới');
+  await rec('2026-01-05', 'purchase', 400000, 'NCC cũ');   // ghi sau nhưng ngày cũ hơn
+  await rec('2026-01-12', 'base', null, 'Không giá');      // phiếu không giá thì bỏ qua
+  let x = (await call(U(1), 'list_prices', {}))[String(id)];
+  assert(Number(x.base_price) === 50000 && x.supplier === 'NCC mới', JSON.stringify(x));
+  const h = await call(U(1), 'item_price_history', { item_id: id });
+  assert(h.length === 2 && Number(h[0].unit_price) === 500000 && h[0].input_unit === 'hộp', JSON.stringify(h));
+  await rec('2026-01-15', 'base', 60000, 'NCC lẻ');
+  x = (await call(U(1), 'list_prices', {}))[String(id)];
+  assert(Number(x.base_price) === 60000, JSON.stringify(x));
+  for (const f of ['list_prices', 'item_price_history']) assert(await throws(() => call(U(2), f, { item_id: id })), 'chi nhánh không được xem giá: ' + f);
+  assert((await db.query("select enabled from department_permissions dp join departments d on d.id=dp.department_id where d.code='KETOAN' and permission_key='inv_price_view'")).rows[0].enabled, 'kế toán phải có quyền');
 });
 await ok('Không có tồn âm', async () => assert(Number((await db.query('select count(*) c from stock_lots where qty<0')).rows[0].c) === 0));
 await ok('Sổ kho khớp tồn từng lô', async () => {

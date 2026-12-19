@@ -24,6 +24,10 @@ export type Item = {
   note: string | null; active: boolean; mins: Record<string, number>;
 };
 
+/** Giá nhập gần nhất (theo đơn vị dùng), khóa là id vật tư */
+export type ItemPrice = { base_price: number; receipt_date: string; supplier: string | null };
+export type PriceHistoryRow = { line_id: number; doc_id: number; receipt_date: string; branch_name: string; supplier: string | null; input_qty: number; input_unit: string; unit_price: number };
+
 export type MatrixRow = {
   id: number; code: string; name: string; unit: string; group_id: number | null; group_name: string | null;
   by_branch: Record<string, { qty: number; usable: number; min: number }>;

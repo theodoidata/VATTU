@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { X, Loader2, ChevronLeft, ChevronRight, Trash2, Plus } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { EXPIRY_LEVEL, STOCK_LEVEL, expiryLevel, fmtDate, fmtQty, fmtUnits, hasPack, norm, splitPack, stockLevel, type UnitInfo } from '../lib/format';
-import type { Item } from '../lib/types';
+import type { Item, ItemPrice } from '../lib/types';
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
@@ -148,6 +148,12 @@ export function useRpc<T>(fn: string | null, p: Record<string, unknown> = {}, de
   }, [fn, key, refreshKey, tick, backend, ...deps]);
   const reload = useCallback(() => setTick(t => t + 1), []);
   return { data, error, loading, reload, setData };
+}
+
+/** Giá nhập gần nhất theo vật tư (chỉ tải khi có quyền xem giá) */
+export function usePrices() {
+  const { has } = useApp();
+  return useRpc<Record<string, ItemPrice>>(has('inv_price_view') ? 'list_prices' : null).data;
 }
 
 /** Thực hiện thao tác ghi: báo lỗi/thành công qua toast */
