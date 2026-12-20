@@ -418,6 +418,23 @@ await ok('Điều chuyển chốt giá vốn lúc gửi; chi nhánh không thấ
   assert(Number(l.unit_cost) * Number(l.qty_approved) === 200000, 'thành tiền phải giữ nguyên sau quy đổi');
   assert(Number((await call(U(1), 'list_prices', {}))[String(id)].base_price) === 7000, 'giá tay phải chia theo quy đổi');
 });
+await ok('Xuất dùng chốt giá vốn lúc ghi; chi nhánh không thấy giá; quy đổi giữ nguyên thành tiền', async () => {
+  const id = (await db.query("insert into items (code, name, unit) values ('XDG-1', 'Thử giá xuất dùng', 'hộp') returning id")).rows[0].id;
+  await call(U(1), 'record_receipt', { branch_id: 5, lines: [{ item_id: id, qty: 20, unit_mode: 'base' }] });
+  const use = async () => (await call(U(3), 'record_usage', { lines: [{ item_id: id, qty: 2 }] })).id;
+  const row = async (u, doc) => (await call(u, 'report_usage', {})).find(x => x.doc_id === doc);
+  const d0 = await use();
+  assert((await row(U(1), d0)).unit_cost === null, 'chưa có giá thì để trống');
+  await call(U(1), 'save_item_prices', { lines: [{ item_id: id, unit_price: 50000 }] });
+  const d1 = await use();
+  await call(U(1), 'save_item_prices', { lines: [{ item_id: id, unit_price: 70000 }] });
+  assert(Number((await row(U(1), d1)).unit_cost) === 50000, 'giá đã chốt không đổi');
+  assert(!('unit_cost' in (await row(U(2), d1))), 'báo cáo lộ giá');
+  assert((await call(U(2), 'list_usage', {})).every(d => d.lines.every(l => !('unit_cost' in l))), 'list_usage lộ giá');
+  await call(U(1), 'set_item_conversion', { item_id: id, small_unit: 'cái', factor: 10 });
+  const x = await row(U(1), d1);
+  assert(Number(x.unit_cost) * Number(x.qty) === 100000, 'thành tiền phải giữ nguyên sau quy đổi');
+});
 await ok('Không có tồn âm', async () => assert(Number((await db.query('select count(*) c from stock_lots where qty<0')).rows[0].c) === 0));
 await ok('Sổ kho khớp tồn từng lô', async () => {
   const bal = (await db.query(`select count(*) c from (select l.id from stock_lots l left join movements m on m.lot_id=l.id

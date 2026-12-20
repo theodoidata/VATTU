@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, BranchSelect, Empty, Loading, PageHeader, StockBadge, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
-import { costNote, useCosts } from '../components/cost';
+import { CostCell, costNote, useCosts } from '../components/cost';
 import { STOCK_LEVEL, TRANSFER_STATUS, addDays, fmtDate, fmtDateTime, fmtMoney, fmtQty, fmtUnits, norm, stockLevel } from '../lib/format';
 import type { MatrixRow, StockRow, Transfer, TransferStatus } from '../lib/types';
 import { exportExcel, sheet, type ExcelSheet } from '../lib/excel';
@@ -340,7 +340,8 @@ function TransferReport() {
   );
 }
 
-type UsageRow = { doc_id: number; usage_date: string; branch_id: number; branch_name: string; item_id: number; item_code: string; item_name: string; unit: string; group_name: string | null; qty: number; reason: string; lots: { lot_no: string; expiry_date: string | null; qty: number }[]; note: string | null; created_by_name: string | null };
+type UsageRow = { doc_id: number; usage_date: string; branch_id: number; branch_name: string; item_id: number; item_code: string; item_name: string; unit: string; group_name: string | null; qty: number; reason: string; lots: { lot_no: string; expiry_date: string | null; qty: number }[]; note: string | null; created_by_name: string | null; unit_cost?: number | null };
+type UsageCost = { name: string; docs: number; total: number; treat: number; waste: number; missing: number; est: boolean };
 
 function UsageReport() {
   const { has, branches } = useApp();
@@ -351,31 +352,57 @@ function UsageReport() {
   const view = isMobile ? 'detail' : viewSel; // điện thoại: chỉ xem chi tiết từng dòng
   const U = useUnits();
   const u = useRpc<UsageRow[]>('report_usage', { from: r.from, to: r.to, branch_id: branch });
-  const data = u.data ?? [];
+  const costs = useCosts();
+  const data = useMemo(() => (u.data ?? []).map(x => ({ ...x, c: costs.canPrice ? costs.line(x.item_id, Number(x.qty), x.unit_cost, x.unit) : undefined })), [u.data, costs]);
+  // Chi phí xuất dùng theo chi nhánh
+  const byBranch = useMemo(() => {
+    const m = new Map<number, UsageCost & { ids: Set<number> }>();
+    if (costs.canPrice) for (const x of data) {
+      const e = m.get(x.branch_id) ?? { name: x.branch_name, docs: 0, total: 0, treat: 0, waste: 0, missing: 0, est: false, ids: new Set<number>() };
+      const v = x.c!.amount;
+      e.ids.add(x.doc_id); e.docs = e.ids.size;
+      if (v == null) e.missing++;
+      else { e.total += v; if (x.reason === 'Điều trị') e.treat += v; else e.waste += v; e.est ||= x.c!.est; }
+      m.set(x.branch_id, e);
+    }
+    return [...m.values()].sort((a, b) => b.total - a.total);
+  }, [data, costs]);
+  const allCost = byBranch.reduce<UsageCost>((a, x) => ({ name: a.name, docs: a.docs + x.docs, total: a.total + x.total, treat: a.treat + x.treat, waste: a.waste + x.waste, missing: a.missing + x.missing, est: a.est || x.est }),
+    { name: 'Tổng cộng', docs: 0, total: 0, treat: 0, waste: 0, missing: 0, est: false });
+  const costRows = byBranch.length > 1 ? [...byBranch, allCost] : byBranch;
+  const usageNote = (x: UsageCost) => costNote(x).replace('vật tư', 'dòng');
   const sum = useMemo(() => {
-    const m = new Map<number, { item_id: number; item_code: string; item_name: string; unit: string; group_name: string | null; total: number; by: Record<number, number>; waste: number }>();
+    const m = new Map<number, { item_id: number; item_code: string; item_name: string; unit: string; group_name: string | null; total: number; by: Record<number, number>; waste: number; cost: number; missing: number }>();
     for (const x of data) {
-      const e = m.get(x.item_id) ?? { item_id: x.item_id, item_code: x.item_code, item_name: x.item_name, unit: x.unit, group_name: x.group_name, total: 0, by: {}, waste: 0 };
+      const e = m.get(x.item_id) ?? { item_id: x.item_id, item_code: x.item_code, item_name: x.item_name, unit: x.unit, group_name: x.group_name, total: 0, by: {}, waste: 0, cost: 0, missing: 0 };
+      if (x.c?.amount == null) e.missing++; else e.cost += x.c.amount;
       e.total += Number(x.qty); e.by[x.branch_id] = (e.by[x.branch_id] ?? 0) + Number(x.qty);
       if (x.reason !== 'Điều trị') e.waste += Number(x.qty);
       m.set(x.item_id, e);
     }
-    return [...m.values()].sort((a, b) => b.total - a.total);
+    return [...m.values()].sort((a, b) => b.cost - a.cost || b.total - a.total);
   }, [data]);
   const shownBranches = branch ? branches.filter(b => b.id === branch) : branches.filter(b => data.some(x => x.branch_id === b.id));
   const days = Math.max(1, Math.round((Date.parse(r.to) - Date.parse(r.from)) / 86400000) + 1);
   const pgS = usePaged(sum, [branch, r.from, r.to]);
   const pgD = usePaged(data, [branch, r.from, r.to]);
   const doExport = (print?: boolean) => (print ? printReport : exportExcel)(`Xuat-dung-${r.from}-${r.to}`, [
+    ...(costRows.length ? [sheet('Chi phí theo chi nhánh', costRows, [
+      { header: 'Chi nhánh', get: x => x.name, width: 18 }, { header: 'Số phiếu', get: x => x.docs, width: 10 }, { header: 'Chi phí xuất dùng (đ)', get: x => x.total, width: 20 },
+      { header: 'Điều trị (đ)', get: x => x.treat, width: 16 }, { header: 'Hỏng / hủy / khác (đ)', get: x => x.waste, width: 20 }, { header: 'Ghi chú', get: usageNote, width: 34 },
+    ])] : []),
     sheet('Tổng hợp', sum, [
       { header: 'Mã', get: x => x.item_code, width: 12 }, { header: 'Vật tư', get: x => x.item_name, width: 40 }, { header: 'Nhóm', get: x => x.group_name, width: 22 }, { header: 'ĐVT', get: x => x.unit, width: 8 },
       ...shownBranches.map(b => ({ header: b.name, get: (x: typeof sum[number]) => x.by[b.id] ?? 0, width: 12 })),
       { header: 'Tổng', get: x => x.total, width: 10 }, { header: 'TB/ngày', get: x => Math.round((x.total / days) * 100) / 100, width: 10 }, { header: 'Hỏng/hủy', get: x => x.waste, width: 10 },
+      ...(costs.canPrice ? [{ header: 'Chi phí (đ)', get: (x: typeof sum[number]) => (x.missing && !x.cost ? 'Chưa có giá' : x.cost), width: 16 }] : []),
     ]),
     sheet('Chi tiết', data, [
       { header: 'Ngày', get: x => fmtDate(x.usage_date), width: 12 }, { header: 'Chi nhánh', get: x => x.branch_name, width: 14 }, { header: 'Phiếu', get: x => x.doc_id, width: 8 },
       { header: 'Mã', get: x => x.item_code, width: 12 }, { header: 'Vật tư', get: x => x.item_name, width: 40 }, { header: 'ĐVT', get: x => x.unit, width: 8 },
       { header: 'Số lượng', get: x => Number(x.qty), width: 10 }, { header: 'Lý do', get: x => x.reason, width: 14 },
+      ...(costs.canPrice ? [{ header: 'Đơn giá', get: (x: typeof data[number]) => x.c?.price ?? '', width: 18 }, { header: 'Chi phí (đ)', get: (x: typeof data[number]) => x.c?.amount ?? '', width: 14 },
+        { header: 'Ghi chú giá', get: (x: typeof data[number]) => (x.c?.amount == null ? 'Chưa có giá' : x.c.est ? 'Tạm tính' : 'Đã chốt lúc ghi'), width: 16 }] : []),
       { header: 'Lô', get: x => x.lots.map(z => `${z.lot_no}×${z.qty}`).join('; '), width: 24 }, { header: 'Người ghi', get: x => x.created_by_name, width: 18 }, { header: 'Ghi chú', get: x => x.note, width: 24 },
     ]),
   ]);
@@ -387,21 +414,32 @@ function UsageReport() {
         <select className="select sm hide-mobile" value={viewSel} onChange={e => setView(e.target.value as 'sum' | 'detail')}><option value="sum">Tổng hợp theo vật tư</option><option value="detail">Chi tiết từng dòng</option></select>
         <span className="spacer" /><ExportBtn onClick={doExport} disabled={!data.length} />
       </div>
+      {!u.loading && !u.error && costRows.length > 0 && <>
+        <div className="table-wrap cards-sm" style={{ marginBottom: 6 }}><table className="data">
+          <thead><tr><th>Chi nhánh</th><th className="num">Số phiếu</th><th className="num">Chi phí xuất dùng</th><th className="num">Điều trị</th><th className="num">Hỏng / hủy / khác</th><th>Ghi chú</th></tr></thead>
+          <tbody>{costRows.map(x => (
+            <tr key={x.name}><td>{x === allCost ? <b>{x.name}</b> : x.name}</td><td className="num">{x.docs}</td><td className="num"><b>{fmtMoney(x.total)}</b></td><td className="num">{fmtMoney(x.treat)}</td>
+              <td className="num">{x.waste > 0 ? <span className="text-danger">{fmtMoney(x.waste)}</span> : <span className="muted">—</span>}</td>
+              <td className={`small ${x.missing ? 'text-warning' : 'muted'}`}>{usageNote(x) || '—'}</td></tr>))}</tbody>
+        </table></div>
+        <p className="muted small" style={{ marginTop: 0 }}>Giá vốn chốt lúc ghi xuất dùng; “tạm tính” là phiếu ghi trước khi có giá, đang lấy theo giá vốn hiện tại.</p>
+      </>}
       {u.loading ? <Loading /> : u.error ? <div className="notice danger">{u.error}</div> : !data.length ? <Empty>Không có dữ liệu xuất dùng.</Empty> : view === 'sum' ? (
         <><div className="table-wrap cards-sm"><table className="data">
-          <thead><tr><th>Vật tư</th>{shownBranches.map(b => <th key={b.id} className="num">{b.name}</th>)}<th className="num">Tổng</th><th className="num">TB/ngày</th><th className="num">Hỏng/hủy</th></tr></thead>
+          <thead><tr><th>Vật tư</th>{shownBranches.map(b => <th key={b.id} className="num">{b.name}</th>)}<th className="num">Tổng</th><th className="num">TB/ngày</th><th className="num">Hỏng/hủy</th>{costs.canPrice && <th className="num">Chi phí</th>}</tr></thead>
           <tbody>{pgS.shown.map(x => (
             <tr key={x.item_id}><td><span className="item-name">{x.item_name}</span> <span className="item-code">{x.unit}</span></td>
               {shownBranches.map(b => <td key={b.id} className="num">{x.by[b.id] ? U(x.by[b.id], x.item_id, x.unit, { bare: true }) : <span className="muted">·</span>}</td>)}
-              <td className="num"><b>{U(x.total, x.item_id, x.unit, { bare: true })}</b></td><td className="num">{fmtQty(x.total / days)}</td><td className="num">{x.waste ? U(x.waste, x.item_id, x.unit, { bare: true }) : ''}</td></tr>
+              <td className="num"><b>{U(x.total, x.item_id, x.unit, { bare: true })}</b></td><td className="num">{fmtQty(x.total / days)}</td><td className="num">{x.waste ? U(x.waste, x.item_id, x.unit, { bare: true }) : ''}</td>
+              {costs.canPrice && <td className="num nowrap">{x.missing && !x.cost ? <span className="text-warning small">Chưa có giá</span> : <b>{fmtMoney(x.cost)}</b>}</td>}</tr>
           ))}</tbody>
         </table></div>{pgS.pager}</>
       ) : (
         <><div className="table-wrap cards-sm"><table className="data">
-          <thead><tr><th>Ngày</th><th>Chi nhánh</th><th>Vật tư</th><th className="num">SL</th><th>Lý do</th><th>Lô</th><th>Người ghi</th></tr></thead>
+          <thead><tr><th>Ngày</th><th>Chi nhánh</th><th>Vật tư</th><th className="num">SL</th>{costs.canPrice && <th className="num">Chi phí</th>}<th>Lý do</th><th>Lô</th><th>Người ghi</th></tr></thead>
           <tbody>{pgD.shown.map((x, i) => (
             <tr key={i}><td className="nowrap">{fmtDate(x.usage_date)}</td><td>{x.branch_name}</td><td><span className="item-name">{x.item_name}</span></td>
-              <td className="num">{U(x.qty, x.item_id, x.unit)}</td><td><Badge tone={x.reason === 'Điều trị' ? 'muted' : 'warning'}>{x.reason}</Badge></td>
+              <td className="num">{U(x.qty, x.item_id, x.unit)}</td>{costs.canPrice && <td className="num nowrap"><CostCell c={x.c} /></td>}<td><Badge tone={x.reason === 'Điều trị' ? 'muted' : 'warning'}>{x.reason}</Badge></td>
               <td className="small mono">{x.lots.map(z => `${z.lot_no || '—'}×${fmtQty(z.qty)}`).join(', ')}</td><td className="small">{x.created_by_name}</td></tr>
           ))}</tbody>
         </table></div>{pgD.pager}</>

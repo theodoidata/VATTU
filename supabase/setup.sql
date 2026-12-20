@@ -156,6 +156,8 @@ create table if not exists usage_lines (
   reason   text not null default 'Điều trị',
   lots     jsonb not null default '[]'::jsonb
 );
+-- Giá vốn (theo đơn vị dùng) CHỐT lúc ghi xuất; null = phiếu cũ / vật tư chưa có giá → web tạm tính theo giá hiện tại
+alter table usage_lines add column if not exists unit_cost numeric(18,6);
 
 create table if not exists receipt_docs (
   id            bigserial primary key,
@@ -765,8 +767,8 @@ begin
     v_reason := coalesce(nullif(trim(l.reason), ''), 'Điều trị');
     v_lots := app.take_stock(v_branch, l.item_id, l.qty, 'usage', v_date, v_reason,
                              'usage', v_doc, l.lot_id, v_reason = 'Hủy hết hạn');
-    insert into usage_lines (doc_id, item_id, qty, reason, lots)
-    values (v_doc, l.item_id, l.qty, v_reason, v_lots);
+    insert into usage_lines (doc_id, item_id, qty, reason, lots, unit_cost)
+    values (v_doc, l.item_id, l.qty, v_reason, v_lots, app.current_cost(l.item_id));
   end loop;
   return jsonb_build_object('id', v_doc);
 end $$;
@@ -793,7 +795,7 @@ begin
              'created_by_name', app.person(d.created_by),
              'voided_by_name', app.person(d.voided_by),
              'created_date', (d.created_at at time zone 'Asia/Ho_Chi_Minh')::date,
-             'lines', (select coalesce(jsonb_agg(to_jsonb(ul) || jsonb_build_object(
+             'lines', (select coalesce(jsonb_agg((to_jsonb(ul) - 'unit_cost') || jsonb_build_object(
                                 'item_code', i.code, 'item_name', i.name, 'unit', i.unit,
                                 'group_name', g.name) order by ul.id), '[]'::jsonb)
                          from usage_lines ul join items i on i.id = ul.item_id
@@ -1097,7 +1099,7 @@ begin
   update item_branch_settings set min_qty = min_qty * v_n where item_id = v_id;
   update movements set qty_change = qty_change * v_n where item_id = v_id;
   update receipt_lines set qty = qty * v_n where item_id = v_id;  -- input_qty/input_unit giữ nguyên (vẫn là "hộp")
-  update usage_lines set qty = qty * v_n,
+  update usage_lines set qty = qty * v_n, unit_cost = unit_cost / v_n,
          lots = coalesce((select jsonb_agg(x || jsonb_build_object('qty', (x->>'qty')::numeric * v_n)) from jsonb_array_elements(lots) x), '[]'::jsonb)
    where item_id = v_id;
   update item_prices set base_price = base_price / v_n where item_id = v_id;   -- unit_price / unit giữ nguyên (vẫn là giá 1 "hộp")
@@ -1845,6 +1847,7 @@ declare
   v_branch smallint := app.report_scope(p);
   v_from date := coalesce(nullif(p->>'from', '')::date, app.today() - 30);
   v_to   date := coalesce(nullif(p->>'to', '')::date, app.today());
+  v_price boolean := app.has('inv_price_view');
 begin
   return (
     select coalesce(jsonb_agg(jsonb_build_object(
@@ -1853,6 +1856,8 @@ begin
              'item_id', i.id, 'item_code', i.code, 'item_name', i.name, 'unit', i.unit,
              'group_name', g.name, 'qty', ul.qty, 'reason', ul.reason, 'lots', ul.lots,
              'note', d.note, 'created_by_name', app.person(d.created_by))
+             -- giá vốn chỉ gửi cho người có quyền xem giá
+             || case when v_price then jsonb_build_object('unit_cost', ul.unit_cost) else '{}'::jsonb end
            order by d.usage_date desc, d.id desc, ul.id), '[]'::jsonb)
       from usage_docs d join usage_lines ul on ul.doc_id = d.id
       join items i on i.id = ul.item_id left join item_groups g on g.id = i.group_id

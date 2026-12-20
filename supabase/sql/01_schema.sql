@@ -127,6 +127,8 @@ create table if not exists usage_lines (
   reason   text not null default 'Điều trị',
   lots     jsonb not null default '[]'::jsonb
 );
+-- Giá vốn (theo đơn vị dùng) CHỐT lúc ghi xuất; null = phiếu cũ / vật tư chưa có giá → web tạm tính theo giá hiện tại
+alter table usage_lines add column if not exists unit_cost numeric(18,6);
 
 create table if not exists receipt_docs (
   id            bigserial primary key,
