@@ -14,7 +14,7 @@ import Dashboard from './pages/Dashboard';
 import StockPage from './pages/Stock';
 import UsagePage from './pages/Usage';
 import ReceiptPage from './pages/Receipt';
-import TransfersPage, { transferNeedsMe } from './pages/Transfers';
+import TransfersPage, { lateDays, transferNeedsMe } from './pages/Transfers';
 import StocktakePage from './pages/Stocktake';
 import ReportsPage from './pages/Reports';
 import CatalogPage from './pages/Catalog';
@@ -187,9 +187,9 @@ function Shell({ backend, onSignOut, demo }: { backend: Backend; onSignOut: () =
     const tr: Promise<Noti[]> = canSee
       ? backend.rpc<Transfer[]>('list_transfers', { status: ['pending', 'approved', 'shipped'] })
         .then(l => l.filter(t => transferNeedsMe(t, ctx)).map(t => ({
-          key: `t${t.id}-${t.status}`, kind: 'task' as const, page: 'dieu-chuyen', transferId: t.id,
+          key: `t${t.id}-${t.status}${lateDays(t) ? '-late' : ''}`, late: lateDays(t), kind: 'task' as const, page: 'dieu-chuyen', transferId: t.id,
           at: t.shipped_at ?? t.approved_at ?? t.requested_at,
-          title: `${STEP[t.status]} · ${t.code}`,
+          title: lateDays(t) ? `Chậm nhận ${lateDays(t)} ngày · ${t.code}` : `${STEP[t.status]} · ${t.code}`,
           sub: `${t.from_branch_name} → ${t.to_branch_name} · ${t.lines.length} vật tư`,
         }))).catch(() => [])
       : Promise.resolve([]);
@@ -217,7 +217,7 @@ function Shell({ backend, onSignOut, demo }: { backend: Backend; onSignOut: () =
         })).catch(() => [])
       : Promise.resolve([]);
     void Promise.all([tr, st, up]).then(([a, b, c]) => {
-      const byTime = (x: Noti, y: Noti) => String(y.at ?? '').localeCompare(String(x.at ?? ''));
+      const byTime = (x: Noti, y: Noti) => (y.late ?? 0) - (x.late ?? 0) || String(y.at ?? '').localeCompare(String(x.at ?? ''));
       setNotis([...[...a, ...b].sort(byTime), ...c.sort(byTime)]); setInbox(a.length);
     });
     // Chỉ đếm lại khi mở web, đổi chi nhánh hoặc vừa thao tác điều chuyển — không tải lại sau mọi thao tác.

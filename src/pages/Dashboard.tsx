@@ -6,7 +6,7 @@ import { ListSm } from '../components/mobile-list';
 import { TRANSFER_STATUS, daysBetween, fmtDateTime, fmtUnits, stockLevel } from '../lib/format';
 import type { StockRow, Transfer, UsageDoc } from '../lib/types';
 import { handoff } from '../lib/handoff';
-import { transferNeedsMe } from './Transfers';
+import { lateDays, transferNeedsMe } from './Transfers';
 
 export default function Dashboard() {
   const app = useApp();
@@ -77,7 +77,7 @@ export default function Dashboard() {
               {transfers.loading ? <Loading /> : mine.length === 0 ? <Empty>Không có phiếu nào đang chờ bạn.</Empty> : (
                 <div className="stack">{mine.slice(0, 6).map(t => (
                   <a key={t.id} href="#dieu-chuyen" className="panel" style={{ padding: '10px 12px', textDecoration: 'none', color: 'inherit', boxShadow: 'none' }}>
-                    <div className="row"><b>{t.code}</b><Badge tone={TRANSFER_STATUS[t.status].tone}>{TRANSFER_STATUS[t.status].label}</Badge><span className="spacer" /><span className="muted small">{fmtDateTime(t.requested_at)}</span></div>
+                    <div className="row"><b>{t.code}</b><Badge tone={TRANSFER_STATUS[t.status].tone}>{TRANSFER_STATUS[t.status].label}</Badge>{lateDays(t) > 0 && <Badge tone="danger">Chậm nhận {lateDays(t)} ngày</Badge>}<span className="spacer" /><span className="muted small">{fmtDateTime(t.requested_at)}</span></div>
                     <div className="small">{t.from_branch_name} → <b>{t.to_branch_name}</b> · {t.lines.length} vật tư</div>
                   </a>
                 ))}</div>

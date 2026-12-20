@@ -19,6 +19,13 @@ export function transferNeedsMe(t: Transfer, ctx: Pick<AppCtx, 'has' | 'session'
   return false;
 }
 
+/** Phiếu đã gửi đủ 3 ngày mà bên nhận chưa xác nhận → số ngày đã chờ; còn lại = 0 */
+export function lateDays(t: Transfer) {
+  if (t.status !== 'shipped' || !t.shipped_at) return 0;
+  const d = Math.floor((Date.now() - Date.parse(t.shipped_at)) / 86400000);
+  return d >= 3 ? d : 0;
+}
+
 type Tab = 'todo' | 'in' | 'out' | 'all' | 'buy';
 
 export default function TransfersPage() {
@@ -34,7 +41,8 @@ export default function TransfersPage() {
   const [openId, setOpenId] = useState<number | null>(() => { const id = handoff.openTransferId ?? null; handoff.openTransferId = undefined; return id; });
   const [pushing, setPushing] = useState(false);
 
-  const all = list.data ?? [];
+  // Phiếu chậm nhận lên đầu (chờ lâu nhất trước), còn lại giữ thứ tự mới nhất trước
+  const all = useMemo(() => [...(list.data ?? [])].sort((a, b) => lateDays(b) - lateDays(a)), [list.data]);
   const groups = useMemo(() => ({
     todo: all.filter(t => transferNeedsMe(t, app)),
     in: all.filter(t => t.to_branch_id === branchId),
@@ -66,7 +74,7 @@ export default function TransfersPage() {
           <><ListSm rows={pg.shown.map(t => {
             const c = costs.canPrice ? costs.transfer(t) : null;
             return { key: t.id, onClick: () => setOpenId(t.id), title: <>{t.from_branch_name} → <b>{t.to_branch_name}</b></>,
-              sub: <>{t.code} · {t.lines.length} vật tư{tab !== 'todo' && transferNeedsMe(t, app) && <> <Badge tone="danger">Cần bạn xử lý</Badge></>}{t.has_shortage && <> <Badge tone="danger">Nhận thiếu</Badge></>}{t.awaiting_stock && <> <Badge tone="warning">Chờ hàng về</Badge></>}</>,
+              sub: <>{t.code} · {t.lines.length} vật tư{tab !== 'todo' && transferNeedsMe(t, app) && <> <Badge tone="danger">Cần bạn xử lý</Badge></>}{lateDays(t) > 0 && <> <Badge tone="danger">Chậm nhận {lateDays(t)} ngày</Badge></>}{t.has_shortage && <> <Badge tone="danger">Nhận thiếu</Badge></>}{t.awaiting_stock && <> <Badge tone="warning">Chờ hàng về</Badge></>}</>,
               right: <Badge tone={TRANSFER_STATUS[t.status].tone}>{TRANSFER_STATUS[t.status].label.split(' · ').pop()!.replace(/^c/, 'C')}</Badge>, rightSub: c && c.total > 0 ? fmtMoney(c.total) : undefined };
           })}><div className="table-wrap cards-sm"><table className="data">
             <thead><tr><th>Mã phiếu</th><th>Bên chuyển (A)</th><th>Bên nhận (B)</th><th>Vật tư</th>{costs.canPrice && <th className="num">Giá trị</th>}<th>Trạng thái</th><th>Ngày tạo</th><th>Người tạo</th></tr></thead>
@@ -82,6 +90,7 @@ export default function TransfersPage() {
                 })()}</td>}
                 <td><Badge tone={TRANSFER_STATUS[t.status].tone}>{TRANSFER_STATUS[t.status].label}</Badge>
                   {t.kind === 'push' && <div><Badge tone="info">Cấp chủ động</Badge></div>}{t.has_shortage && <div><Badge tone="danger">Nhận thiếu</Badge></div>}
+                  {lateDays(t) > 0 && <div><Badge tone="danger">Chậm nhận {lateDays(t)} ngày</Badge></div>}
                   {t.awaiting_stock && <div><Badge tone="warning">Chờ hàng về</Badge></div>}</td>
                 <td className="small nowrap">{fmtDateTime(t.requested_at)}</td><td className="small">{t.requested_by_name}</td>
               </tr>
@@ -567,7 +576,7 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
   };
 
   return (
-    <Modal size="wide" onClose={onClose} title={<>{t.code} <Badge tone={TRANSFER_STATUS[s].tone}>{TRANSFER_STATUS[s].label}</Badge>{t.awaiting_stock && <> <Badge tone="warning">Chờ hàng về</Badge></>}</>} footer={<>
+    <Modal size="wide" onClose={onClose} title={<>{t.code} <Badge tone={TRANSFER_STATUS[s].tone}>{TRANSFER_STATUS[s].label}</Badge>{lateDays(t) > 0 && <> <Badge tone="danger">Chậm nhận {lateDays(t)} ngày</Badge></>}{t.awaiting_stock && <> <Badge tone="warning">Chờ hàng về</Badge></>}</>} footer={<>
       {(s === 'pending' || s === 'approved') && has('inv_transfer_request') && mine(t.to_branch_id) && <button className="btn btn-danger" disabled={busy} onClick={() => setAsk('cancel')}>Hủy yêu cầu</button>}
       {(s === 'pending' || s === 'approved') && has('inv_transfer_approve') && mine(t.from_branch_id) && <button className="btn btn-danger" disabled={busy} onClick={() => setAsk('reject')}><X size={16} /> Từ chối</button>}
       <DeleteDocButton type="transfer" id={t.id} label={`phiếu ${t.code}`} onDone={onClose} />

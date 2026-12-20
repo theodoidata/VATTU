@@ -5,7 +5,7 @@ import { fmtDateTime } from '../lib/format';
 /** Một dòng thông báo: "task" = việc đang chờ mình xử lý, "update" = cập nhật liên quan đến chi nhánh mình */
 export type Noti = {
   key: string; kind: 'task' | 'update'; page: string; title: string; sub: string; at?: string | null;
-  transferId?: number; stocktakeId?: number;
+  transferId?: number; stocktakeId?: number; late?: number;
 };
 
 const readKey = (uid: string) => `kho-noti-read-${uid}`;
