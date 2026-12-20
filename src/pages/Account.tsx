@@ -119,6 +119,7 @@ const RULES: { match: RegExp; role: string; rules: Rule[] }[] = [
   { match: /kho|phụ tá|phu ta/i, role: 'Nhân viên kho / Phụ tá', rules: [
     NOTI,
     { title: 'Xuất dùng hằng ngày', text: 'Ghi lượng vật tư đã dùng mỗi cuối ca; làm dở thì bấm “Lưu tạm”, không để dồn nhiều ngày.' },
+    { title: 'Duyệt phiếu xin hàng', text: 'Chi nhánh khác hoặc Kho tổng xin hàng của kho mình thì kiểm tra tồn, sửa số lượng nếu cần rồi bấm “Duyệt”.' },
     { title: 'Gửi – nhận hàng', text: 'Đếm hàng thực tế trước khi xác nhận; nhận thiếu thì sửa số “Thực nhận” và ghi rõ lý do.' },
     { title: 'Hàng hỏng, vỡ', text: 'Ghi ở Xuất dùng, chọn lý do “Hỏng / rơi vỡ” và ghi chú rõ; không để dồn đến lúc kiểm kê.' },
     { title: 'Kiểm kê', text: 'Đếm theo từng lô, không còn hàng thì để 0; vật tư có quy đổi điền số hộp và số lẻ.' },

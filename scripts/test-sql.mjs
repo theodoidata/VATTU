@@ -32,7 +32,7 @@ await ok('get_session BGĐ có đủ quyền', async () => {
   const s = await call(U(1), 'get_session'); assert(s.permissions.length === 23, 'perm ' + s.permissions.length); assert(s.branches.length === 11);
 });
 await ok('get_session kho Hạ Long', async () => {
-  const s = await call(U(3), 'get_session'); assert(s.profile.branch_name === 'Hạ Long'); assert(!s.permissions.includes('inv_transfer_approve'));
+  const s = await call(U(3), 'get_session'); assert(s.profile.branch_name === 'Hạ Long'); assert(s.permissions.includes('inv_transfer_approve') && !s.permissions.includes('inv_stocktake_approve'));
 });
 await err('Tài khoản chưa kích hoạt bị chặn', () => call(U(8), 'get_stock', { branch_id: 5 }), 'chờ BGĐ');
 await ok('get_stock Hạ Long', async () => {
@@ -94,9 +94,9 @@ await ok('Quy trình điều chuyển 4 bước + phân quyền từng bước',
   const a0 = await qty(8, 'TT-ARTI'), b0 = await qty(5, 'TT-ARTI');
   const t = await call(U(6), 'create_transfer', { from_branch_id: 5, lines: [{ item_id: arti, qty: 10 }] });
   assert(t.status === 'pending' && t.code.startsWith('DC'));
-  assert(await throws(() => call(U(3), 'transfer_action', { id: t.id, action: 'approve' })), 'kho không được duyệt');
+  assert(await throws(() => call(U(6), 'transfer_action', { id: t.id, action: 'approve' })), 'kho Mạo Khê không duyệt thay Hạ Long');
   assert(await throws(() => call(U(5), 'transfer_action', { id: t.id, action: 'approve' })), 'QL Mạo Khê không duyệt thay Hạ Long');
-  const ap = await call(U(2), 'transfer_action', { id: t.id, action: 'approve', lines: [{ line_id: t.lines[0].id, qty_approved: 8 }] });
+  const ap = await call(U(3), 'transfer_action', { id: t.id, action: 'approve', lines: [{ line_id: t.lines[0].id, qty_approved: 8 }] });
   assert(ap.status === 'approved' && Number(ap.lines[0].qty_approved) === 8);
   await call(U(3), 'transfer_action', { id: t.id, action: 'ship' });
   assert((await qty(5, 'TT-ARTI')) === b0 - 8, 'chưa trừ B');

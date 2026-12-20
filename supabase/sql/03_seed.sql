@@ -62,7 +62,7 @@ select d.id, pm.key,
       'inv_receipt_create','inv_transfer_request','inv_transfer_approve','inv_transfer_ship','inv_transfer_receive',
       'inv_stocktake_count','inv_stocktake_approve','inv_min_manage','inv_report_view','inv_report_export')
     when 'KHO' then pm.key in ('inv_stock_view','inv_stock_view_all','inv_usage_create','inv_receipt_create',
-      'inv_transfer_request','inv_transfer_ship','inv_transfer_receive','inv_stocktake_count','inv_report_view')
+      'inv_transfer_request','inv_transfer_approve','inv_transfer_ship','inv_transfer_receive','inv_stocktake_count','inv_report_view')
     when 'BACSI' then pm.key in ('inv_stock_view','inv_usage_create')
     when 'KETOAN' then pm.key in ('inv_stock_view','inv_stock_view_all','inv_all_branches','inv_receipt_create','inv_receipt_edit',
       'inv_catalog_manage','inv_price_view','inv_report_view','inv_report_view_all','inv_report_export')
