@@ -54,7 +54,7 @@ const GUIDE: { page: string; title: string; steps: string[] }[] = [
   { page: 'Xuất dùng', title: 'Xuất dùng', steps: [
     'Mỗi cuối ca / cuối ngày ghi lượng vật tư đã dùng: chọn vật tư, số lượng, lý do.',
     'Hệ thống tự trừ lô hết hạn sớm nhất trước. Lô đã hết hạn chỉ được ghi với lý do “Hủy hết hạn”.',
-    'Hàng hỏng, vỡ hoặc đếm thấy thiếu cũng ghi ở đây, đổi Lý do từ “Điều trị” sang lý do đúng.',
+    'Hàng hỏng, vỡ cũng ghi ở đây, đổi Lý do từ “Điều trị” sang lý do đúng.',
     'Đang ghi dở có thể bấm “Lưu tạm”, lần sau mở lại sẽ hiện tiếp.'] },
   { page: 'Nhập kho', title: 'Nhập kho', steps: [
     'Dùng cho hàng mua từ nhà cung cấp. Hàng chuyển giữa các chi nhánh dùng Điều chuyển.',
@@ -94,8 +94,8 @@ export function GuideModal({ pages, onClose }: { pages: string[]; onClose: () =>
 }
 
 type Rule = { title: string; text: string };
-const COMMON_INTRO = 'Mỗi vị trí chỉ xem và thao tác trong phạm vi quyền đã được BGĐ cấp. Mọi thao tác nhập, xuất, điều chuyển đều được lưu theo tài khoản thực hiện.';
-const NOTI: Rule = { title: 'Thông báo', text: 'Kiểm tra chuông để nhận việc cần xử lý (duyệt, gửi, nhận hàng) và các cập nhật điều chuyển của chi nhánh.' };
+const COMMON_INTRO = 'Mỗi vị trí chỉ xem và thao tác trong phạm vi quyền đã được BGĐ cấp. Mọi thao tác nhập, xuất, điều chuyển, kiểm kê đều được lưu theo tài khoản thực hiện.';
+const NOTI: Rule = { title: 'Thông báo', text: 'Kiểm tra chuông để nhận việc cần xử lý (duyệt, gửi, nhận hàng, chốt kiểm kê) và các cập nhật điều chuyển của chi nhánh.' };
 const RULES: { match: RegExp; role: string; rules: Rule[] }[] = [
   { match: /bgđ|bgd|giám đốc/i, role: 'BGĐ', rules: [
     NOTI,
@@ -113,13 +113,15 @@ const RULES: { match: RegExp; role: string; rules: Rule[] }[] = [
     NOTI,
     { title: 'Duyệt điều chuyển', text: 'Duyệt hoặc từ chối yêu cầu xin hàng gửi đến chi nhánh mình; chỉ duyệt khi chi nhánh vẫn đủ mức tối thiểu.' },
     { title: 'Hàng hỏng, thiếu', text: 'Kiểm tra các phiếu Xuất dùng có lý do khác “Điều trị”; hàng hỏng nên giữ lại để đối chiếu.' },
+    { title: 'Kiểm kê', text: 'Xem chênh lệch sau khi nhân viên nộp phiếu, kiểm tra lại các dòng lệch lớn rồi mới “Chốt & điều chỉnh tồn”.' },
     { title: 'Tồn tối thiểu', text: 'Đặt mức tối thiểu phù hợp lượng dùng của chi nhánh để cảnh báo sắp hết đúng lúc.' },
   ] },
   { match: /kho|phụ tá|phu ta/i, role: 'Nhân viên kho / Phụ tá', rules: [
     NOTI,
     { title: 'Xuất dùng hằng ngày', text: 'Ghi lượng vật tư đã dùng mỗi cuối ca; làm dở thì bấm “Lưu tạm”, không để dồn nhiều ngày.' },
     { title: 'Gửi – nhận hàng', text: 'Đếm hàng thực tế trước khi xác nhận; nhận thiếu thì sửa số “Thực nhận” và ghi rõ lý do.' },
-    { title: 'Hàng hỏng, thiếu', text: 'Ghi ở Xuất dùng và chọn đúng lý do: hỏng / vỡ chọn “Hỏng / rơi vỡ”, đếm thấy thiếu chọn “Khác” và ghi chú.' },
+    { title: 'Hàng hỏng, vỡ', text: 'Ghi ở Xuất dùng, chọn lý do “Hỏng / rơi vỡ” và ghi chú rõ; không để dồn đến lúc kiểm kê.' },
+    { title: 'Kiểm kê', text: 'Đếm theo từng lô, không còn hàng thì để 0; vật tư có quy đổi điền số hộp và số lẻ.' },
   ] },
   { match: /bác sĩ|bac si/i, role: 'Bác sĩ', rules: [
     NOTI,

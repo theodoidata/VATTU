@@ -21,8 +21,8 @@ import CatalogPage from './pages/Catalog';
 import AdminPage from './pages/Admin';
 
 type PageDef = { key: string; label: string; icon: typeof Boxes; perms: string[]; el: () => ReactNode; short?: string };
-// Tab Kiểm kê đang tắt theo yêu cầu của BGĐ. Muốn dùng lại: đổi thành true (phiếu cũ vẫn còn trong máy chủ)
-const STOCKTAKE_ON = false;
+// Bật / tắt tab Kiểm kê (tắt: ẩn tab và thông báo, phiếu cũ vẫn còn trong máy chủ)
+const STOCKTAKE_ON: boolean = true;
 const PAGES: PageDef[] = [
   { key: 'tong-quan',   label: 'Tổng quan',   icon: LayoutDashboard, perms: ['inv_stock_view'], el: () => <Dashboard /> },
   { key: 'ton-kho',     label: 'Tồn kho',     icon: Boxes,           perms: ['inv_stock_view'], el: () => <StockPage /> },
