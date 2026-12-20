@@ -21,6 +21,8 @@ import CatalogPage from './pages/Catalog';
 import AdminPage from './pages/Admin';
 
 type PageDef = { key: string; label: string; icon: typeof Boxes; perms: string[]; el: () => ReactNode; short?: string };
+// Tab Kiểm kê đang tắt theo yêu cầu của BGĐ. Muốn dùng lại: đổi thành true (phiếu cũ vẫn còn trong máy chủ)
+const STOCKTAKE_ON = false;
 const PAGES: PageDef[] = [
   { key: 'tong-quan',   label: 'Tổng quan',   icon: LayoutDashboard, perms: ['inv_stock_view'], el: () => <Dashboard /> },
   { key: 'ton-kho',     label: 'Tồn kho',     icon: Boxes,           perms: ['inv_stock_view'], el: () => <StockPage /> },
@@ -191,7 +193,7 @@ function Shell({ backend, onSignOut, demo }: { backend: Backend; onSignOut: () =
           sub: `${t.from_branch_name} → ${t.to_branch_name} · ${t.lines.length} vật tư`,
         }))).catch(() => [])
       : Promise.resolve([]);
-    const st: Promise<Noti[]> = ctx.has('inv_stocktake_approve') && ctx.canAct(branchId)
+    const st: Promise<Noti[]> = STOCKTAKE_ON && ctx.has('inv_stocktake_approve') && ctx.canAct(branchId)
       ? backend.rpc<Stocktake[]>('list_stocktakes', { branch_id: branchId })
         .then(l => l.filter(s => s.status === 'submitted').map(s => ({
           key: `s${s.id}-submitted`, kind: 'task' as const, page: 'kiem-ke', stocktakeId: s.id, at: s.submitted_at,
@@ -247,7 +249,7 @@ function Shell({ backend, onSignOut, demo }: { backend: Backend; onSignOut: () =
     );
   }
 
-  const visible = PAGES.filter(p => p.perms.some(ctx.has));
+  const visible = PAGES.filter(p => p.perms.some(ctx.has) && (STOCKTAKE_ON || p.key !== 'kiem-ke'));
   // Điện thoại: 5 tab dưới đáy theo vị trí. Chỉ BGĐ có tab Tổng quan; nhiều hơn 5 mục thì tab cuối là "Thêm".
   const isBGD = /bgđ|bgd|giám đốc/i.test(session.profile?.department_name ?? '');
   const ORDER = isBGD ? ['tong-quan', 'ton-kho', 'dieu-chuyen', 'bao-cao', 'xuat-dung', 'nhap-kho', 'kiem-ke', 'danh-muc', 'quan-tri']

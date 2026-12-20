@@ -358,7 +358,7 @@ function ReceiptOpen({ id, mode, setMode, canEdit, onClose }: { id: number; mode
       onClose={onClose}
       onConfirm={async reason => { if (await run('delete_receipt', { id: doc.id, reason }, `Đã xóa phiếu nhập #${doc.id}, tồn kho đã trừ lại`)) onClose(); }}>
       <p className="small" style={{ marginTop: 0 }}>Phiếu ngày {fmtDate(doc.receipt_date)} · {lines.length} vật tư: {lines.slice(0, 4).map(l => l.item_name).join(', ')}{lines.length > 4 ? '…' : ''}.</p>
-      <p className="small muted">Số đã nhập sẽ được trừ khỏi tồn kho đúng lô. Nếu hàng của phiếu đã xuất dùng / chuyển đi thì không xóa được — khi đó hãy sửa phiếu hoặc kiểm kê.</p>
+      <p className="small muted">Số đã nhập sẽ được trừ khỏi tồn kho đúng lô. Nếu hàng của phiếu đã xuất dùng / chuyển đi thì không xóa được — khi đó hãy sửa phiếu.</p>
     </ReasonModal>);
   return (
     <Modal size="wide" title={`Phiếu nhập #${doc.id} · ${fmtDate(doc.receipt_date)}`} onClose={onClose} footer={<>
