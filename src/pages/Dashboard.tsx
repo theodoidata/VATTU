@@ -77,7 +77,7 @@ export default function Dashboard() {
                 <div className="stack">{mine.slice(0, 6).map(t => (
                   <a key={t.id} href="#dieu-chuyen" className="panel" style={{ padding: '10px 12px', textDecoration: 'none', color: 'inherit', boxShadow: 'none' }}>
                     <div className="row"><b>{t.code}</b><Badge tone={TRANSFER_STATUS[t.status].tone}>{TRANSFER_STATUS[t.status].label}</Badge><span className="spacer" /><span className="muted small">{fmtDateTime(t.requested_at)}</span></div>
-                    <div className="small">{t.to_branch_name} xin {t.from_branch_name} · {t.lines.length} vật tư</div>
+                    <div className="small">{t.from_branch_name} → <b>{t.to_branch_name}</b> · {t.lines.length} vật tư</div>
                   </a>
                 ))}</div>
               )}

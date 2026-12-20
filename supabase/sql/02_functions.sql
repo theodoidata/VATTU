@@ -1133,7 +1133,7 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
--- ĐIỀU CHUYỂN: A yêu cầu → B duyệt → B gửi (trừ kho B) → A nhận (cộng kho A)
+-- ĐIỀU CHUYỂN: B yêu cầu → A duyệt → A gửi (trừ kho A) → B nhận (cộng kho B)   [A = bên chuyển, B = bên nhận]
 -- ---------------------------------------------------------------------
 create or replace function public.create_transfer(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, app as $$
@@ -1174,8 +1174,8 @@ begin
   return app.transfer_json(v_id);
 end $$;
 
--- Chi nhánh B (vd Kho tổng) chủ động cấp hàng cho chi nhánh A, không cần A xin trước.
--- Tạo phiếu đã duyệt và gửi ngay (trừ kho B); A chỉ cần xác nhận đã nhận.
+-- Bên chuyển A (vd Kho tổng) chủ động cấp hàng cho bên nhận B, không cần B xin trước.
+-- Tạo phiếu đã duyệt và gửi ngay (trừ kho A); B chỉ cần xác nhận đã nhận.
 create or replace function public.push_transfer(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, app as $$
 declare
@@ -1323,7 +1323,7 @@ begin
       if v_qty < 0 or v_qty > v_avail then
         raise exception '% — số thực nhận phải từ 0 đến % (số đã gửi).', app.item_label(l.item_id), app.fmt(v_avail);
       end if;
-      -- Cộng kho A theo đúng lô đã gửi, lô hết hạn sớm nhất trước; phần thiếu không cộng
+      -- Cộng kho B theo đúng lô đã gửi, lô hết hạn sớm nhất trước; phần thiếu không cộng
       v_total := v_qty;
       for lot in select * from jsonb_to_recordset(l.lots) as x(lot_no text, expiry_date date, qty numeric)
                   order by expiry_date nulls last loop

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, BranchSelect, Empty, Loading, PageHeader, StockBadge, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
@@ -9,7 +9,7 @@ import { exportExcel, sheet, type ExcelSheet } from '../lib/excel';
 import { printSheets } from '../lib/print';
 
 /** In báo cáo bằng đúng các cột của file Excel (bỏ các cột "Tối thiểu …" cho vừa khổ giấy) */
-const REPORT_TITLES: [string, string][] = [['Ton-kho-cac-chi-nhanh', 'Báo cáo tồn kho theo chi nhánh'], ['Ton-kho-', 'Báo cáo tồn kho'],
+const REPORT_TITLES: [string, string][] = [['Gia-tri-ton-kho', 'Báo cáo giá trị tồn kho'], ['Ton-kho-cac-chi-nhanh', 'Báo cáo tồn kho theo chi nhánh'], ['Ton-kho-', 'Báo cáo tồn kho'],
   ['Lich-su-dieu-chuyen', 'Báo cáo lịch sử điều chuyển'], ['Xuat-dung', 'Báo cáo xuất dùng']];
 // Cột chi tiết chỉ cần trong Excel, bỏ khi in để bảng vừa trang giấy
 const PRINT_SKIP = new Set(['Mã VT', 'Lô gửi', 'Lô', 'Người duyệt', 'Người gửi', 'Ngày gửi', 'Người nhận', 'Ngày nhận', 'Tiền thực nhận', 'Ghi chú giá']);
@@ -20,21 +20,24 @@ function printReport(fileName: string, sheets: ExcelSheet[]) {
   printSheets(title, sub, sheets.map(x => ({ ...x, columns: x.columns.filter(c => !c.header.startsWith('Tối thiểu ') && !PRINT_SKIP.has(c.header)) })));
 }
 
-type Tab = 'stock' | 'transfers' | 'usage';
+type Tab = 'stock' | 'value' | 'transfers' | 'usage';
 
 export default function ReportsPage() {
   const { has } = useApp();
   const [tab, setTab] = useState<Tab>('stock');
+  const canValue = has('inv_price_view') && has('inv_report_view_all');
   return (
     <>
-      <PageHeader title="Báo cáo" description="Tồn kho theo chi nhánh, lịch sử điều chuyển và lịch sử xuất dùng. Có thể xuất ra Excel." />
+      <PageHeader title="Báo cáo" description="Tồn kho, giá trị, điều chuyển và xuất dùng theo chi nhánh. Có thể in hoặc xuất ra Excel." />
       <section className="panel">
         <div className="tabs">
           <button className={tab === 'stock' ? 'active' : ''} onClick={() => setTab('stock')}>Tồn kho theo chi nhánh</button>
+          {canValue && <button className={tab === 'value' ? 'active' : ''} onClick={() => setTab('value')}>Giá trị tồn kho</button>}
           <button className={tab === 'transfers' ? 'active' : ''} onClick={() => setTab('transfers')}>Lịch sử điều chuyển</button>
           <button className={tab === 'usage' ? 'active' : ''} onClick={() => setTab('usage')}>Lịch sử xuất dùng</button>
         </div>
         {tab === 'stock' && (has('inv_report_view_all') ? <StockMatrix /> : <OwnStock />)}
+        {tab === 'value' && canValue && <StockValue />}
         {tab === 'transfers' && <TransferReport />}
         {tab === 'usage' && <UsageReport />}
       </section>
@@ -100,6 +103,130 @@ function StockMatrix() {
   );
 }
 
+type ValueRow = { name: string; id: number | null; items: number; total: number; expired: number; missing: number };
+
+/** Giá trị tồn kho = số đang tồn × giá vốn hiện tại (quyền xem giá + xem báo cáo tất cả chi nhánh) */
+function StockValue() {
+  const { branches, groups, today } = useApp();
+  const m = useRpc<MatrixRow[]>('report_stock', {});
+  const moving = useRpc<Transfer[]>('list_transfers', { status: ['shipped'] });
+  const costs = useCosts();
+  const U = useUnits();
+  const [branch, setBranch] = useState<number | null>(null);
+  const [view, setView] = useState<'item' | 'group'>('item');
+  const [q, setQ] = useState('');
+  const [group, setGroup] = useState<number | ''>('');
+  const [noPrice, setNoPrice] = useState(false);
+  const detail = useRef<HTMLHeadingElement>(null);
+
+  // Tiền từng ô (vật tư × chi nhánh) làm tròn 1 lần, mọi tổng đều cộng từ đây nên các bảng luôn khớp nhau
+  const cells = useMemo(() => (m.data ?? []).map(r => {
+    const by: Record<number, { qty: number; value: number | null; expired: number }> = {};
+    for (const b of branches) {
+      const c = r.by_branch[String(b.id)], qty = Number(c?.qty ?? 0);
+      if (qty <= 0) continue;
+      by[b.id] = { qty, value: costs.line(r.id, qty).amount, expired: costs.line(r.id, Math.max(0, qty - Number(c!.usable))).amount ?? 0 };
+    }
+    return { r, by, price: costs.line(r.id, 1).price };
+  }).filter(x => Object.keys(x.by).length > 0), [m.data, branches, costs]);
+
+  const byBranch = useMemo<ValueRow[]>(() => branches.map(b => {
+    const cs = cells.flatMap(x => x.by[b.id] ?? []);
+    return { name: b.name, id: b.id, items: cs.length, total: cs.reduce((a, c) => a + (c.value ?? 0), 0), expired: cs.reduce((a, c) => a + c.expired, 0), missing: cs.filter(c => c.value == null).length };
+  }), [cells, branches]);
+  const all: ValueRow = { name: 'Tổng cộng', id: null, items: cells.length, total: byBranch.reduce((a, b) => a + b.total, 0), expired: byBranch.reduce((a, b) => a + b.expired, 0), missing: cells.filter(x => !x.price).length };
+  const pct = (v: number) => (all.total ? `${(v / all.total * 100).toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%` : '—');
+
+  const rows = useMemo(() => {
+    const n = norm(q.trim());
+    return cells.flatMap(x => {
+      const cs = branch ? (x.by[branch] ? [x.by[branch]] : []) : Object.values(x.by);
+      if (!cs.length || (group && x.r.group_id !== group) || (noPrice && x.price) || (n && !norm(x.r.name).includes(n) && !norm(x.r.code).includes(n))) return [];
+      return [{ ...x, qty: cs.reduce((a, c) => a + c.qty, 0), value: x.price ? cs.reduce((a, c) => a + (c.value ?? 0), 0) : null }];
+    }).sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+  }, [cells, branch, q, group, noPrice]);
+  const byGroup = useMemo(() => {
+    const g = new Map<string, { name: string; items: number; total: number; missing: number }>();
+    for (const x of cells) {
+      const name = x.r.group_name ?? 'Chưa có nhóm';
+      const e = g.get(name) ?? { name, items: 0, total: 0, missing: 0 };
+      const own = branch ? x.by[branch] : true;
+      if (own) { e.items++; if (!x.price) e.missing++; }
+      for (const [b, c] of Object.entries(x.by)) if (!branch || Number(b) === branch) e.total += c.value ?? 0;
+      g.set(name, e);
+    }
+    return [...g.values()].filter(x => x.items > 0).sort((a, b) => b.total - a.total);
+  }, [cells, branch]);
+  const pg = usePaged(rows, [branch, q, group, noPrice]);
+  const transit = (moving.data ?? []).reduce((a, t) => { const c = costs.transfer(t); return { docs: a.docs + 1, total: a.total + (c?.total ?? 0), missing: a.missing + (c?.missing ?? 0) }; }, { docs: 0, total: 0, missing: 0 });
+  const where = branches.find(b => b.id === branch)?.name ?? 'Tất cả chi nhánh';
+
+  const doExport = (print?: boolean) => {
+    const sum = sheet('Theo chi nhánh', [...byBranch, all], [
+      { header: 'Chi nhánh / kho', get: x => x.name, width: 20 }, { header: 'Số vật tư còn tồn', get: x => x.items, width: 16 }, { header: 'Giá trị tồn (đ)', get: x => x.total, width: 18 },
+      { header: 'Tỷ trọng', get: x => pct(x.total), width: 10 }, { header: 'Trong đó hết hạn (đ)', get: x => x.expired, width: 18 }, { header: 'Vật tư chưa có giá', get: x => x.missing, width: 18 },
+    ]);
+    const grp = sheet(`Theo nhóm hàng · ${where}`, byGroup, [
+      { header: 'Nhóm hàng', get: x => x.name, width: 28 }, { header: 'Số vật tư', get: x => x.items, width: 10 },
+      { header: 'Giá trị tồn (đ)', get: x => x.total, width: 18 }, { header: 'Vật tư chưa có giá', get: x => x.missing, width: 18 },
+    ]);
+    const name = `Gia-tri-ton-kho-${today}`;
+    // In: chỉ 2 bảng tổng hợp; chi tiết hàng trăm vật tư thì xem trong Excel
+    if (print) return printReport(name, [sum, grp]);
+    return exportExcel(name, [sum, grp, sheet('Chi tiết vật tư', cells, [
+      { header: 'Mã', get: x => x.r.code, width: 12 }, { header: 'Vật tư', get: x => x.r.name, width: 40 }, { header: 'Nhóm', get: x => x.r.group_name, width: 22 }, { header: 'ĐVT', get: x => x.r.unit, width: 8 },
+      { header: 'Giá vốn', get: x => x.price || 'Chưa có giá', width: 18 },
+      { header: 'Tổng tồn', get: x => Object.values(x.by).reduce((a, c) => a + c.qty, 0), width: 10 },
+      { header: 'Tổng giá trị (đ)', get: x => (x.price ? Object.values(x.by).reduce((a, c) => a + (c.value ?? 0), 0) : ''), width: 16 },
+      ...branches.map(b => ({ header: `${b.name} (đ)`, get: (x: typeof cells[number]) => (x.by[b.id] ? x.by[b.id].value ?? '' : ''), width: 15 })),
+    ])]);
+  };
+  if (m.error) return <div className="notice danger">{m.error}</div>;
+  if (m.loading || !costs.ready) return <Loading />;
+  if (!cells.length) return <Empty>Chưa có hàng tồn.</Empty>;
+  return (
+    <>
+      <div className="toolbar"><span className="muted small">Số đang tồn × giá vốn hiện tại trong Danh mục, ngày {fmtDate(today)}. Bấm vào một chi nhánh để xem chi tiết bên dưới.</span><span className="spacer" /><ExportBtn onClick={doExport} /></div>
+      <div className="table-wrap cards-sm"><table className="data">
+        <thead><tr><th>Chi nhánh / kho</th><th className="num">Số vật tư còn tồn</th><th className="num">Giá trị tồn</th><th className="num">Tỷ trọng</th><th className="num">Trong đó hết hạn</th><th className="num">Chưa có giá</th></tr></thead>
+        <tbody>{[all, ...byBranch].map(x => (
+          <tr key={x.id ?? 'all'} className="clickable" onClick={() => { setBranch(x.id); detail.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} style={x.id === branch ? { background: 'var(--td-color-primary-soft, #e6f1fe)' } : undefined}>
+            <td>{x.id === null ? <b>Tổng cộng</b> : x.name}</td><td className="num">{fmtQty(x.items)}</td><td className="num"><b>{fmtMoney(x.total)}</b></td><td className="num">{x.id === null ? '' : pct(x.total)}</td>
+            <td className="num">{x.expired > 0 ? <span className="text-danger">{fmtMoney(x.expired)}</span> : <span className="muted">—</span>}</td>
+            <td className="num">{x.missing > 0 ? <span className="text-warning">{x.missing} vật tư</span> : <span className="muted">—</span>}</td></tr>
+        ))}</tbody>
+      </table></div>
+      {all.missing > 0 && <div className="notice warning" style={{ marginTop: 10 }}>Còn <b>{all.missing} vật tư</b> đang tồn nhưng chưa có giá vốn, chưa được tính vào tổng. Nhập giá ở Danh mục → Nhập giá vốn.</div>}
+      {transit.docs > 0 && <p className="muted small">Ngoài ra có {transit.docs} phiếu điều chuyển đã gửi, chưa nhận: <b>{fmtMoney(transit.total)}</b>{transit.missing > 0 && ` (còn ${transit.missing} dòng chưa có giá)`}. Hàng này đã trừ kho gửi, chưa cộng kho nhận nên không nằm trong bảng trên.</p>}
+
+      <h3 ref={detail} style={{ fontSize: 15, margin: '18px 0 8px' }}>Chi tiết · {where}</h3>
+      <div className="toolbar">
+        <select className="select sm" value={view} onChange={e => setView(e.target.value as 'item' | 'group')}><option value="item">Theo vật tư</option><option value="group">Theo nhóm hàng</option></select>
+        {view === 'item' && <>
+          <input className="input" placeholder="Tìm vật tư…" value={q} onChange={e => setQ(e.target.value)} />
+          <select className="select" value={group} onChange={e => setGroup(e.target.value ? Number(e.target.value) : '')}><option value="">Tất cả nhóm</option>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+          <label className="check"><input type="checkbox" checked={noPrice} onChange={e => setNoPrice(e.target.checked)} /> Chỉ vật tư chưa có giá</label></>}
+      </div>
+      {view === 'group' ? (
+        <div className="table-wrap cards-sm"><table className="data">
+          <thead><tr><th>Nhóm hàng</th><th className="num">Số vật tư</th><th className="num">Giá trị tồn</th><th className="num">Chưa có giá</th></tr></thead>
+          <tbody>{byGroup.map(x => <tr key={x.name}><td>{x.name}</td><td className="num">{x.items}</td><td className="num"><b>{fmtMoney(x.total)}</b></td>
+            <td className="num">{x.missing > 0 ? <span className="text-warning">{x.missing} vật tư</span> : <span className="muted">—</span>}</td></tr>)}</tbody>
+        </table></div>
+      ) : !rows.length ? <Empty>Không có vật tư phù hợp.</Empty> : (
+        <><div className="table-wrap cards-sm"><table className="data">
+          <thead><tr><th>Vật tư</th><th>Nhóm</th><th className="num">Đang tồn</th><th className="num">Giá vốn</th><th className="num">Giá trị tồn</th></tr></thead>
+          <tbody>{pg.shown.map(x => (
+            <tr key={x.r.id}><td><span className="item-name">{x.r.name}</span> <span className="item-code">{x.r.code}</span></td><td className="small">{x.r.group_name}</td>
+              <td className="num">{U(x.qty, x.r.id, x.r.unit)}</td><td className="num small">{x.price || '—'}</td>
+              <td className="num">{x.value == null ? <span className="text-warning small">Chưa có giá</span> : <b>{fmtMoney(x.value)}</b>}</td></tr>
+          ))}</tbody>
+        </table></div>{pg.pager}</>
+      )}
+    </>
+  );
+}
+
 function OwnStock() {
   const { session, today } = useApp();
   const s = useRpc<StockRow[]>('report_stock', {});
@@ -141,7 +268,7 @@ function TransferReport() {
   const costs = useCosts();
   const rows = (t.data ?? []).filter(x => !status || x.status === status);
   const flat = rows.flatMap(x => { const c = costs.transfer(x); return x.lines.map(l => ({ t: x, l, c: c?.byLine.get(l.id) })); });
-  // Tổng tiền hàng theo tuyến bên cấp → bên nhận: chỉ tính phiếu đã gửi / đã nhận
+  // Tổng tiền hàng theo tuyến bên chuyển → bên nhận: chỉ tính phiếu đã gửi / đã nhận
   const routes = useMemo(() => {
     const m = new Map<string, { from: string; to: string; docs: number; total: number; received: number; missing: number; est: boolean }>();
     for (const x of rows) {
@@ -160,11 +287,11 @@ function TransferReport() {
   const routeNote = (x: typeof all) => costNote(x).replace('vật tư', 'dòng');
   const pgT = usePaged(flat, [status, branch, r.from, r.to]);
   const doExport = (print?: boolean) => (print ? printReport : exportExcel)(`Lich-su-dieu-chuyen-${r.from}-${r.to}`, [...(routes.length ? [sheet('Tổng giá trị', [...routes, all], [
-    { header: 'Bên cấp', get: x => x.from, width: 18 }, { header: 'Bên nhận', get: x => x.to, width: 18 }, { header: 'Số phiếu', get: x => x.docs, width: 10 },
+    { header: 'Bên chuyển (A)', get: x => x.from, width: 18 }, { header: 'Bên nhận (B)', get: x => x.to, width: 18 }, { header: 'Số phiếu', get: x => x.docs, width: 10 },
     { header: 'Giá trị đã gửi', get: x => x.total, width: 18 }, { header: 'Giá trị đã nhận', get: x => x.received, width: 18 }, { header: 'Ghi chú', get: routeNote, width: 36 },
   ])] : []), sheet('Điều chuyển', flat, [
     { header: 'Mã phiếu', get: x => x.t.code, width: 16 }, { header: 'Ngày tạo', get: x => fmtDateTime(x.t.requested_at), width: 18 },
-    { header: 'CN xin (A)', get: x => x.t.to_branch_name, width: 14 }, { header: 'CN cấp (B)', get: x => x.t.from_branch_name, width: 14 },
+    { header: 'Bên chuyển (A)', get: x => x.t.from_branch_name, width: 15 }, { header: 'Bên nhận (B)', get: x => x.t.to_branch_name, width: 15 },
     { header: 'Trạng thái', get: x => TRANSFER_STATUS[x.t.status].label, width: 18 },
     { header: 'Mã VT', get: x => x.l.item_code, width: 12 }, { header: 'Vật tư', get: x => x.l.item_name, width: 36 }, { header: 'ĐVT', get: x => x.l.unit, width: 8 },
     { header: 'SL yêu cầu', get: x => Number(x.l.qty_requested), width: 11 }, { header: 'SL duyệt', get: x => (x.l.qty_approved == null ? '' : Number(x.l.qty_approved)), width: 10 },
@@ -189,7 +316,7 @@ function TransferReport() {
       {t.loading ? <Loading /> : t.error ? <div className="notice danger">{t.error}</div> : !flat.length ? <Empty>Không có điều chuyển trong khoảng thời gian này.</Empty> : (
         <>{routes.length > 0 && <>
           <div className="table-wrap cards-sm" style={{ marginBottom: 6 }}><table className="data">
-            <thead><tr><th>Bên cấp → Bên nhận</th><th className="num">Số phiếu</th><th className="num">Giá trị đã gửi</th><th className="num">Giá trị đã nhận</th><th>Ghi chú</th></tr></thead>
+            <thead><tr><th>Bên chuyển (A) → Bên nhận (B)</th><th className="num">Số phiếu</th><th className="num">Giá trị đã gửi</th><th className="num">Giá trị đã nhận</th><th>Ghi chú</th></tr></thead>
             <tbody>{[...routes, ...(routes.length > 1 ? [all] : [])].map(x => { const sum = x === all; return (
               <tr key={x.from + x.to}><td>{sum ? <b>Tổng cộng</b> : <>{x.from} → <b>{x.to}</b></>}</td><td className="num">{x.docs}</td>
                 <td className="num"><b>{fmtMoney(x.total)}</b></td><td className="num">{sum ? <b>{fmtMoney(x.received)}</b> : fmtMoney(x.received)}</td>
@@ -197,10 +324,10 @@ function TransferReport() {
           </table></div>
           <p className="muted small" style={{ marginTop: 0 }}>Chỉ tính phiếu đã gửi / đã nhận. Giá vốn chốt lúc gửi hàng; “tạm tính” là phiếu gửi trước khi có giá, đang lấy theo giá vốn hiện tại.</p>
         </>}<div className="table-wrap cards-sm"><table className="data">
-          <thead><tr><th>Phiếu</th><th>A ← B</th><th>Vật tư</th><th className="num">Yêu cầu</th><th className="num">Duyệt</th>{costs.canPrice && <th className="num">Thành tiền</th>}<th>Trạng thái</th><th>Hoàn tất</th></tr></thead>
+          <thead><tr><th>Phiếu</th><th>Bên chuyển (A) → Bên nhận (B)</th><th>Vật tư</th><th className="num">Yêu cầu</th><th className="num">Duyệt</th>{costs.canPrice && <th className="num">Thành tiền</th>}<th>Trạng thái</th><th>Hoàn tất</th></tr></thead>
           <tbody>{pgT.shown.map(({ t: x, l, c }) => (
             <tr key={l.id}><td className="nowrap"><b className="mono">{x.code}</b><div className="item-code">{fmtDateTime(x.requested_at)}</div></td>
-              <td className="small nowrap">{x.to_branch_name} ← {x.from_branch_name}</td>
+              <td className="small nowrap">{x.from_branch_name} → <b>{x.to_branch_name}</b></td>
               <td><span className="item-name">{l.item_name}</span></td>
               <td className="num">{U(l.qty_requested, l.item_id, l.unit)}</td><td className="num">{l.qty_approved == null ? '—' : U(l.qty_approved, l.item_id, l.unit, { bare: true })}</td>
               {costs.canPrice && <td className="num nowrap">{!c?.qty ? '—' : c.amount == null ? <span className="text-warning small">Chưa có giá</span> : <>{fmtMoney(c.amount)}{c.est && <div className="item-code">tạm tính</div>}</>}</td>}

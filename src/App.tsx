@@ -188,7 +188,7 @@ function Shell({ backend, onSignOut, demo }: { backend: Backend; onSignOut: () =
           key: `t${t.id}-${t.status}`, kind: 'task' as const, page: 'dieu-chuyen', transferId: t.id,
           at: t.shipped_at ?? t.approved_at ?? t.requested_at,
           title: `${STEP[t.status]} · ${t.code}`,
-          sub: `${t.to_branch_name} ← ${t.from_branch_name} · ${t.lines.length} vật tư`,
+          sub: `${t.from_branch_name} → ${t.to_branch_name} · ${t.lines.length} vật tư`,
         }))).catch(() => [])
       : Promise.resolve([]);
     const st: Promise<Noti[]> = ctx.has('inv_stocktake_approve') && ctx.canAct(branchId)
@@ -205,7 +205,7 @@ function Shell({ backend, onSignOut, demo }: { backend: Backend; onSignOut: () =
         .then(l => l.flatMap((t): Noti[] => {
           if (transferNeedsMe(t, ctx)) return [];
           const base = { kind: 'update' as const, page: 'dieu-chuyen', transferId: t.id, key: `u${t.id}-${t.status}` };
-          const sub = `${t.to_branch_name} ← ${t.from_branch_name} · ${t.lines.length} vật tư`;
+          const sub = `${t.from_branch_name} → ${t.to_branch_name} · ${t.lines.length} vật tư`;
           if (t.status === 'approved' && mine(t.to_branch_id)) return [{ ...base, title: `${t.from_branch_name} đã duyệt yêu cầu ${t.code}`, sub, at: t.approved_at }];
           if (t.status === 'shipped' && mine(t.to_branch_id)) return [{ ...base, title: `${t.from_branch_name} đã gửi hàng ${t.code}`, sub, at: t.shipped_at }];
           if (t.status === 'received' && mine(t.from_branch_id)) return [{ ...base, title: `${t.to_branch_name} đã nhận hàng ${t.code}${t.has_shortage ? ' (nhận thiếu)' : ''}`, sub, at: t.received_at }];

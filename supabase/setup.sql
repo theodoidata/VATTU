@@ -202,8 +202,8 @@ create index if not exists item_prices_item on item_prices(item_id);
 create table if not exists transfers (
   id              bigserial primary key,
   code            text unique,
-  from_branch_id  smallint not null references branches(id),  -- chi nhánh cấp hàng (B)
-  to_branch_id    smallint not null references branches(id),  -- chi nhánh yêu cầu (A)
+  from_branch_id  smallint not null references branches(id),  -- bên chuyển (A)
+  to_branch_id    smallint not null references branches(id),  -- bên nhận (B)
   status          text not null default 'pending'
                   check (status in ('pending','approved','shipped','received','rejected','cancelled')),
   note            text,
@@ -221,7 +221,7 @@ create table if not exists transfers (
   receive_note    text,
   check (from_branch_id <> to_branch_id)
 );
--- request = chi nhánh A xin hàng; push = chi nhánh B chủ động cấp (bỏ qua bước xin + duyệt)
+-- request = bên nhận (B) xin hàng; push = bên chuyển (A) chủ động cấp (bỏ qua bước xin + duyệt)
 alter table transfers add column if not exists kind text not null default 'request' check (kind in ('request', 'push'));
 create index if not exists transfers_from on transfers (from_branch_id, status);
 create index if not exists transfers_to on transfers (to_branch_id, status);
@@ -234,7 +234,7 @@ create table if not exists transfer_lines (
   qty_approved   numeric(12,2) check (qty_approved >= 0),
   lots           jsonb not null default '[]'::jsonb   -- lô đã gửi [{lot_no, expiry_date, qty}]
 );
--- Số A thực nhận (null = phiếu cũ, coi như nhận đủ). Nhỏ hơn số đã gửi = nhận thiếu, phần thiếu ghi lại để BGĐ xử lý.
+-- Số bên nhận (B) thực nhận (null = phiếu cũ, coi như nhận đủ). Nhỏ hơn số đã gửi = nhận thiếu, phần thiếu ghi lại để BGĐ xử lý.
 alter table transfer_lines add column if not exists qty_received numeric(12,2) check (qty_received >= 0);
 -- Giá vốn (theo đơn vị dùng) CHỐT lúc gửi hàng; null = phiếu cũ / vật tư chưa có giá → web tạm tính theo giá hiện tại
 alter table transfer_lines add column if not exists unit_cost numeric(18,6);
@@ -1421,7 +1421,7 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
--- ĐIỀU CHUYỂN: A yêu cầu → B duyệt → B gửi (trừ kho B) → A nhận (cộng kho A)
+-- ĐIỀU CHUYỂN: B yêu cầu → A duyệt → A gửi (trừ kho A) → B nhận (cộng kho B)   [A = bên chuyển, B = bên nhận]
 -- ---------------------------------------------------------------------
 create or replace function public.create_transfer(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, app as $$
@@ -1462,8 +1462,8 @@ begin
   return app.transfer_json(v_id);
 end $$;
 
--- Chi nhánh B (vd Kho tổng) chủ động cấp hàng cho chi nhánh A, không cần A xin trước.
--- Tạo phiếu đã duyệt và gửi ngay (trừ kho B); A chỉ cần xác nhận đã nhận.
+-- Bên chuyển A (vd Kho tổng) chủ động cấp hàng cho bên nhận B, không cần B xin trước.
+-- Tạo phiếu đã duyệt và gửi ngay (trừ kho A); B chỉ cần xác nhận đã nhận.
 create or replace function public.push_transfer(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, app as $$
 declare
@@ -1611,7 +1611,7 @@ begin
       if v_qty < 0 or v_qty > v_avail then
         raise exception '% — số thực nhận phải từ 0 đến % (số đã gửi).', app.item_label(l.item_id), app.fmt(v_avail);
       end if;
-      -- Cộng kho A theo đúng lô đã gửi, lô hết hạn sớm nhất trước; phần thiếu không cộng
+      -- Cộng kho B theo đúng lô đã gửi, lô hết hạn sớm nhất trước; phần thiếu không cộng
       v_total := v_qty;
       for lot in select * from jsonb_to_recordset(l.lots) as x(lot_no text, expiry_date date, qty numeric)
                   order by expiry_date nulls last loop
@@ -2048,10 +2048,10 @@ insert into permissions (key, group_name, label, description, sort_order) values
   ('inv_receipt_create',    'Nhập kho',    'Nhập kho (nhập tay)', 'Tạm thời chi nhánh tự nhập; sau này Kế toán nhập và phân bổ.', 30),
   ('inv_receipt_edit',      'Nhập kho',    'Sửa / xóa phiếu nhập đã lưu', 'Dành cho BGĐ / Kế toán: sửa số lượng, lô, hạn dùng, bỏ dòng hoặc xóa cả phiếu nhập nhầm; tồn kho tự điều chỉnh theo chênh lệch.', 31),
   ('inv_doc_delete',        'Quản trị',    'Xóa hẳn phiếu đã lập', 'Xóa phiếu xuất dùng / điều chuyển / kiểm kê / nhập kho ở mọi trạng thái; tồn kho tự trả lại như trước khi lập phiếu. Mặc định chỉ BGĐ.', 79),
-  ('inv_transfer_request',  'Điều chuyển', 'Tạo / hủy yêu cầu điều chuyển', 'Chi nhánh thiếu hàng (A) xin hàng từ chi nhánh khác (B).', 40),
-  ('inv_transfer_approve',  'Điều chuyển', 'Duyệt / từ chối yêu cầu (bên cấp hàng)', 'Chi nhánh B quyết định số lượng đồng ý cấp.', 41),
-  ('inv_transfer_ship',     'Điều chuyển', 'Xác nhận đã gửi hàng', 'Trừ kho chi nhánh B.', 42),
-  ('inv_transfer_receive',  'Điều chuyển', 'Xác nhận đã nhận hàng', 'Cộng kho chi nhánh A.', 43),
+  ('inv_transfer_request',  'Điều chuyển', 'Tạo / hủy yêu cầu điều chuyển', 'Bên nhận (B) xin hàng từ chi nhánh khác (A).', 40),
+  ('inv_transfer_approve',  'Điều chuyển', 'Duyệt / từ chối yêu cầu (bên cấp hàng)', 'Bên chuyển (A) quyết định số lượng đồng ý cấp.', 41),
+  ('inv_transfer_ship',     'Điều chuyển', 'Xác nhận đã gửi hàng', 'Trừ kho bên chuyển (A).', 42),
+  ('inv_transfer_receive',  'Điều chuyển', 'Xác nhận đã nhận hàng', 'Cộng kho bên nhận (B).', 43),
   ('inv_stocktake_count',   'Kiểm kê',     'Tạo phiếu và nhập số đếm kiểm kê', null, 50),
   ('inv_stocktake_approve', 'Kiểm kê',     'Chốt kiểm kê (điều chỉnh tồn)', 'Duyệt chênh lệch, hệ thống tự điều chỉnh tồn.', 51),
   ('inv_catalog_manage',    'Danh mục',    'Thêm / sửa danh mục vật tư', null, 60),

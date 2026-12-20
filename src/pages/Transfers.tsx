@@ -48,7 +48,7 @@ export default function TransfersPage() {
   return (
     <>
       <PageHeader title="Điều chuyển vật tư"
-        description={<>Quy trình: <b>chi nhánh thiếu (A)</b> tạo yêu cầu → <b>chi nhánh cấp (B)</b> duyệt → B xác nhận <b>đã gửi</b> (trừ kho B) → A xác nhận <b>đã nhận</b> (cộng kho A). B cũng có thể <b>cấp hàng chủ động</b> không cần A xin.</>}
+        description={<>Hàng đi từ <b>bên chuyển (A)</b> → <b>bên nhận (B)</b>. Quy trình: B tạo yêu cầu → A duyệt → A xác nhận <b>đã gửi</b> (trừ kho A) → B xác nhận <b>đã nhận</b> (cộng kho B). A cũng có thể <b>cấp hàng chủ động</b> không cần B xin.</>}
         actions={<>
           {has('inv_transfer_ship') && canAct(branchId) && <button className="btn" onClick={() => setPushing(true)}><Truck size={16} /> {branch?.name} cấp hàng đi</button>}
           {has('inv_transfer_request') && canAct(branchId) && <button className="btn btn-primary hide-mobile" onClick={() => setCreating(true)}><Plus size={16} /> Tạo yêu cầu cho {branch?.name}</button>}
@@ -62,11 +62,11 @@ export default function TransfersPage() {
         </div>
         {tab === 'buy' ? <BuyList branchId={branchId} branchName={branch?.name ?? ''} onOpen={setOpenId} /> : list.loading ? <Loading /> : list.error ? <div className="notice danger">{list.error}</div> : rows.length === 0 ? <Empty>Không có phiếu điều chuyển.</Empty> : (
           <><div className="table-wrap cards-sm"><table className="data">
-            <thead><tr><th>Mã phiếu</th><th>Chi nhánh xin (A)</th><th>Chi nhánh cấp (B)</th><th>Vật tư</th>{costs.canPrice && <th className="num">Giá trị</th>}<th>Trạng thái</th><th>Ngày tạo</th><th>Người tạo</th></tr></thead>
+            <thead><tr><th>Mã phiếu</th><th>Bên chuyển (A)</th><th>Bên nhận (B)</th><th>Vật tư</th>{costs.canPrice && <th className="num">Giá trị</th>}<th>Trạng thái</th><th>Ngày tạo</th><th>Người tạo</th></tr></thead>
             <tbody>{pg.shown.map(t => (
               <tr key={t.id} className="clickable" onClick={() => setOpenId(t.id)}>
                 <td><b className="mono">{t.code}</b>{transferNeedsMe(t, app) && <div><Badge tone="danger">Cần bạn xử lý</Badge></div>}</td>
-                <td>{t.to_branch_name}</td><td>{t.from_branch_name}</td>
+                <td>{t.from_branch_name}</td><td>{t.to_branch_name}</td>
                 <td className="small">{t.lines.slice(0, 2).map(l => `${l.item_name} ×${U(l.qty_approved ?? l.qty_requested, l.item_id, l.unit)}`).join('; ')}{t.lines.length > 2 && ` … +${t.lines.length - 2}`}</td>
                 {costs.canPrice && <td className="num nowrap">{(() => {
                   const c = costs.transfer(t);
@@ -344,7 +344,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
 
 type PushLine = { key: number; item_id: number | null; qty: string };
 
-/** Chi nhánh đang xem (B) chủ động cấp hàng cho chi nhánh khác: trừ kho ngay, bên nhận chỉ cần xác nhận */
+/** Chi nhánh đang xem (A) chủ động cấp hàng cho chi nhánh khác: trừ kho ngay, bên nhận chỉ cần xác nhận */
 function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
   const { branchId, branches } = useApp();
   const costs = useCosts();
@@ -462,7 +462,7 @@ function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id
   );
 }
 
-/** A xác nhận nhận hàng: nhập số thực nhận từng dòng, thiếu thì bắt buộc ghi lý do */
+/** B xác nhận nhận hàng: nhập số thực nhận từng dòng, thiếu thì bắt buộc ghi lý do */
 function ReceiveModal({ t, busy, onClose, onConfirm }: { t: Transfer; busy: boolean; onClose: () => void; onConfirm: (lines: { line_id: number; qty_received: number }[], note: string, short: boolean) => void }) {
   const U = useUnits();
   const shipped = (l: TransferLine) => l.lots.reduce((s, x) => s + Number(x.qty), 0);
@@ -515,14 +515,14 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
   };
   const s = t.status;
   const steps = t.kind === 'push' ? [
-    { label: '1. B cấp chủ động', who: t.requested_by_name, at: t.requested_at, done: true },
-    { label: '2. B đã gửi', who: t.shipped_by_name, at: t.shipped_at, done: ['shipped', 'received'].includes(s) },
-    { label: '3. A đã nhận', who: t.received_by_name, at: t.received_at, done: s === 'received' },
+    { label: '1. A cấp chủ động', who: t.requested_by_name, at: t.requested_at, done: true },
+    { label: '2. A đã gửi', who: t.shipped_by_name, at: t.shipped_at, done: ['shipped', 'received'].includes(s) },
+    { label: '3. B đã nhận', who: t.received_by_name, at: t.received_at, done: s === 'received' },
   ] : [
-    { label: '1. Tạo yêu cầu', who: t.requested_by_name, at: t.requested_at, done: true },
-    { label: '2. B duyệt', who: t.approved_by_name, at: t.approved_at, done: ['approved', 'shipped', 'received'].includes(s) },
-    { label: '3. B đã gửi', who: t.shipped_by_name, at: t.shipped_at, done: ['shipped', 'received'].includes(s) },
-    { label: '4. A đã nhận', who: t.received_by_name, at: t.received_at, done: s === 'received' },
+    { label: '1. B tạo yêu cầu', who: t.requested_by_name, at: t.requested_at, done: true },
+    { label: '2. A duyệt', who: t.approved_by_name, at: t.approved_at, done: ['approved', 'shipped', 'received'].includes(s) },
+    { label: '3. A đã gửi', who: t.shipped_by_name, at: t.shipped_at, done: ['shipped', 'received'].includes(s) },
+    { label: '4. B đã nhận', who: t.received_by_name, at: t.received_at, done: s === 'received' },
   ];
   const currentIdx = steps.findIndex(x => !x.done);
   const bad = s === 'rejected' || s === 'cancelled';
@@ -543,7 +543,7 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
     printPage({
       title: 'Phiếu điều chuyển vật tư', subtitle: `Số ${t.code} · ngày ${fmtDate(t.requested_at)}`, branch: t.from_branch_name,
       meta: [
-        ['Bên cấp hàng (B)', t.from_branch_name], ['Bên nhận hàng (A)', t.to_branch_name],
+        ['Bên chuyển (A)', t.from_branch_name], ['Bên nhận (B)', t.to_branch_name],
         ['Loại', t.kind === 'push' ? 'Cấp hàng chủ động' : 'Yêu cầu điều chuyển'], ['Trạng thái', TRANSFER_STATUS[s].label],
         ['Người tạo', `${t.requested_by_name ?? ''} · ${fmtDateTime(t.requested_at)}`], ['Người duyệt', t.approved_by_name ? `${t.approved_by_name} · ${fmtDateTime(t.approved_at)}` : null],
         ['Người gửi', t.shipped_by_name ? `${t.shipped_by_name} · ${fmtDateTime(t.shipped_at)}` : null], ['Người nhận', t.received_by_name ? `${t.received_by_name} · ${fmtDateTime(t.received_at)}` : null],
@@ -552,7 +552,7 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
       body: `<table><thead><tr><th class="num">STT</th><th>Mã</th><th>Vật tư</th><th class="num">${t.kind === 'push' ? 'Cấp' : 'Yêu cầu'}</th><th class="num">Duyệt cấp</th>${rec ? '<th class="num">Thực nhận</th>' : ''}<th>Lô đã gửi</th>${pc ? '<th class="num">Đơn giá</th><th class="num">Thành tiền</th>' : ''}</tr></thead><tbody>${rows}</tbody>${foot}</table>`
         + (pc && costNote(pc) ? `<p>Giá trị: ${esc(costNote(pc))}.</p>` : '')
         + (t.receive_note ? `<p>Ghi chú khi nhận: ${esc(t.receive_note)}</p>` : ''),
-      signatures: ['Người lập phiếu', `Bên cấp (${t.from_branch_name})`, `Bên nhận (${t.to_branch_name})`],
+      signatures: ['Người lập phiếu', `Bên chuyển (${t.from_branch_name})`, `Bên nhận (${t.to_branch_name})`],
     });
   };
 
@@ -572,8 +572,8 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
         <button className="btn btn-success" disabled={busy} onClick={() => setAsk('receive')}><PackageCheck size={16} /> Xác nhận đã nhận hàng</button>}
     </>}>
       <div className="row small" style={{ marginBottom: 10 }}>
-        {t.kind === 'push' ? <span><b>{t.from_branch_name}</b> (B) chủ động cấp hàng cho <b>{t.to_branch_name}</b> (A)</span>
-          : <span><b>{t.to_branch_name}</b> (A) xin hàng từ <b>{t.from_branch_name}</b> (B)</span>}
+        {t.kind === 'push' ? <span><b>{t.from_branch_name}</b> (A) chủ động cấp hàng cho <b>{t.to_branch_name}</b> (B)</span>
+          : <span><b>{t.from_branch_name}</b> (A) chuyển cho <b>{t.to_branch_name}</b> (B), theo yêu cầu của {t.to_branch_name}</span>}
         {t.note && <span className="muted">· {t.note}</span>}
       </div>
       <div className="steps">{steps.map((x, i) => (

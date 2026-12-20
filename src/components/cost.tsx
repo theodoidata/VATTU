@@ -41,7 +41,7 @@ export function useCosts() {
       const ls = [...byLine.values()];
       return { ...sum(ls), byLine, short: t.has_shortage, received: t.status === 'received' ? ls.reduce((a, l) => a + (l.received ?? 0), 0) : null };
     };
-    return { canPrice, line, sum, transfer };
+    return { canPrice, ready: prices !== null, line, sum, transfer };
   }, [canPrice, prices, units]);
 }
 
