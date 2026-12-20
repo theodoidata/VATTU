@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, BranchSelect, Empty, Loading, PageHeader, StockBadge, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
-import { STOCK_LEVEL, TRANSFER_STATUS, addDays, fmtDate, fmtDateTime, fmtQty, fmtUnits, norm, stockLevel } from '../lib/format';
+import { costNote, useCosts } from '../components/cost';
+import { STOCK_LEVEL, TRANSFER_STATUS, addDays, fmtDate, fmtDateTime, fmtMoney, fmtQty, fmtUnits, norm, stockLevel } from '../lib/format';
 import type { MatrixRow, StockRow, Transfer, TransferStatus } from '../lib/types';
 import { exportExcel, sheet, type ExcelSheet } from '../lib/excel';
 import { printSheets } from '../lib/print';
@@ -11,7 +12,7 @@ import { printSheets } from '../lib/print';
 const REPORT_TITLES: [string, string][] = [['Ton-kho-cac-chi-nhanh', 'Báo cáo tồn kho theo chi nhánh'], ['Ton-kho-', 'Báo cáo tồn kho'],
   ['Lich-su-dieu-chuyen', 'Báo cáo lịch sử điều chuyển'], ['Xuat-dung', 'Báo cáo xuất dùng']];
 // Cột chi tiết chỉ cần trong Excel, bỏ khi in để bảng vừa trang giấy
-const PRINT_SKIP = new Set(['Mã VT', 'Lô gửi', 'Lô', 'Người duyệt', 'Người gửi', 'Ngày gửi', 'Người nhận', 'Ngày nhận']);
+const PRINT_SKIP = new Set(['Mã VT', 'Lô gửi', 'Lô', 'Người duyệt', 'Người gửi', 'Ngày gửi', 'Người nhận', 'Ngày nhận', 'Tiền thực nhận', 'Ghi chú giá']);
 function printReport(fileName: string, sheets: ExcelSheet[]) {
   const title = REPORT_TITLES.find(([k]) => fileName.startsWith(k))?.[1] ?? 'Báo cáo';
   const d = (fileName.match(/\d{4}-\d{2}-\d{2}/g) ?? []).map(fmtDate);
@@ -137,15 +138,38 @@ function TransferReport() {
   const [status, setStatus] = useState<TransferStatus | ''>('');
   const U = useUnits();
   const t = useRpc<Transfer[]>('report_transfers', { from: r.from, to: r.to, branch_id: branch });
+  const costs = useCosts();
   const rows = (t.data ?? []).filter(x => !status || x.status === status);
-  const flat = rows.flatMap(x => x.lines.map(l => ({ t: x, l })));
+  const flat = rows.flatMap(x => { const c = costs.transfer(x); return x.lines.map(l => ({ t: x, l, c: c?.byLine.get(l.id) })); });
+  // Tổng tiền hàng theo tuyến bên cấp → bên nhận: chỉ tính phiếu đã gửi / đã nhận
+  const routes = useMemo(() => {
+    const m = new Map<string, { from: string; to: string; docs: number; total: number; received: number; missing: number; est: boolean }>();
+    for (const x of rows) {
+      const c = x.status === 'shipped' || x.status === 'received' ? costs.transfer(x) : null;
+      if (!c) continue;
+      const k = `${x.from_branch_id}-${x.to_branch_id}`;
+      const e = m.get(k) ?? { from: x.from_branch_name, to: x.to_branch_name, docs: 0, total: 0, received: 0, missing: 0, est: false };
+      e.docs++; e.total += c.total; e.received += c.received ?? 0; e.missing += c.missing; e.est ||= c.est;
+      m.set(k, e);
+    }
+    return [...m.values()].sort((a, b) => b.total - a.total);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [t.data, status, costs]);
+  const all = routes.reduce((a, x) => ({ ...a, docs: a.docs + x.docs, total: a.total + x.total, received: a.received + x.received, missing: a.missing + x.missing, est: a.est || x.est }),
+    { from: 'Tổng cộng', to: '', docs: 0, total: 0, received: 0, missing: 0, est: false });
+  const routeNote = (x: typeof all) => costNote(x).replace('vật tư', 'dòng');
   const pgT = usePaged(flat, [status, branch, r.from, r.to]);
-  const doExport = (print?: boolean) => (print ? printReport : exportExcel)(`Lich-su-dieu-chuyen-${r.from}-${r.to}`, [sheet('Điều chuyển', flat, [
+  const doExport = (print?: boolean) => (print ? printReport : exportExcel)(`Lich-su-dieu-chuyen-${r.from}-${r.to}`, [...(routes.length ? [sheet('Tổng giá trị', [...routes, all], [
+    { header: 'Bên cấp', get: x => x.from, width: 18 }, { header: 'Bên nhận', get: x => x.to, width: 18 }, { header: 'Số phiếu', get: x => x.docs, width: 10 },
+    { header: 'Giá trị đã gửi', get: x => x.total, width: 18 }, { header: 'Giá trị đã nhận', get: x => x.received, width: 18 }, { header: 'Ghi chú', get: routeNote, width: 36 },
+  ])] : []), sheet('Điều chuyển', flat, [
     { header: 'Mã phiếu', get: x => x.t.code, width: 16 }, { header: 'Ngày tạo', get: x => fmtDateTime(x.t.requested_at), width: 18 },
     { header: 'CN xin (A)', get: x => x.t.to_branch_name, width: 14 }, { header: 'CN cấp (B)', get: x => x.t.from_branch_name, width: 14 },
     { header: 'Trạng thái', get: x => TRANSFER_STATUS[x.t.status].label, width: 18 },
     { header: 'Mã VT', get: x => x.l.item_code, width: 12 }, { header: 'Vật tư', get: x => x.l.item_name, width: 36 }, { header: 'ĐVT', get: x => x.l.unit, width: 8 },
     { header: 'SL yêu cầu', get: x => Number(x.l.qty_requested), width: 11 }, { header: 'SL duyệt', get: x => (x.l.qty_approved == null ? '' : Number(x.l.qty_approved)), width: 10 },
+    ...(costs.canPrice ? [{ header: 'Đơn giá', get: (x: typeof flat[number]) => x.c?.price ?? '', width: 18 }, { header: 'Thành tiền', get: (x: typeof flat[number]) => x.c?.amount ?? '', width: 14 },
+      { header: 'Tiền thực nhận', get: (x: typeof flat[number]) => x.c?.received ?? '', width: 14 }, { header: 'Ghi chú giá', get: (x: typeof flat[number]) => (!x.c?.qty ? '' : x.c.amount == null ? 'Chưa có giá' : x.c.est ? 'Tạm tính' : 'Đã chốt lúc gửi'), width: 16 }] : []),
     { header: 'Lô gửi', get: x => x.l.lots.map(z => `${z.lot_no}(${fmtDate(z.expiry_date)})×${z.qty}`).join('; '), width: 30 },
     { header: 'Người tạo', get: x => x.t.requested_by_name, width: 18 }, { header: 'Người duyệt', get: x => x.t.approved_by_name, width: 18 },
     { header: 'Người gửi', get: x => x.t.shipped_by_name, width: 18 }, { header: 'Ngày gửi', get: x => fmtDateTime(x.t.shipped_at), width: 18 },
@@ -163,13 +187,23 @@ function TransferReport() {
         <span className="spacer" /><ExportBtn onClick={doExport} disabled={!flat.length} />
       </div>
       {t.loading ? <Loading /> : t.error ? <div className="notice danger">{t.error}</div> : !flat.length ? <Empty>Không có điều chuyển trong khoảng thời gian này.</Empty> : (
-        <><div className="table-wrap cards-sm"><table className="data">
-          <thead><tr><th>Phiếu</th><th>A ← B</th><th>Vật tư</th><th className="num">Yêu cầu</th><th className="num">Duyệt</th><th>Trạng thái</th><th>Hoàn tất</th></tr></thead>
-          <tbody>{pgT.shown.map(({ t: x, l }) => (
+        <>{routes.length > 0 && <>
+          <div className="table-wrap cards-sm" style={{ marginBottom: 6 }}><table className="data">
+            <thead><tr><th>Bên cấp → Bên nhận</th><th className="num">Số phiếu</th><th className="num">Giá trị đã gửi</th><th className="num">Giá trị đã nhận</th><th>Ghi chú</th></tr></thead>
+            <tbody>{[...routes, ...(routes.length > 1 ? [all] : [])].map(x => { const sum = x === all; return (
+              <tr key={x.from + x.to}><td>{sum ? <b>Tổng cộng</b> : <>{x.from} → <b>{x.to}</b></>}</td><td className="num">{x.docs}</td>
+                <td className="num"><b>{fmtMoney(x.total)}</b></td><td className="num">{sum ? <b>{fmtMoney(x.received)}</b> : fmtMoney(x.received)}</td>
+                <td className={`small ${x.missing ? 'text-warning' : 'muted'}`}>{routeNote(x) || '—'}</td></tr>); })}</tbody>
+          </table></div>
+          <p className="muted small" style={{ marginTop: 0 }}>Chỉ tính phiếu đã gửi / đã nhận. Giá vốn chốt lúc gửi hàng; “tạm tính” là phiếu gửi trước khi có giá, đang lấy theo giá vốn hiện tại.</p>
+        </>}<div className="table-wrap cards-sm"><table className="data">
+          <thead><tr><th>Phiếu</th><th>A ← B</th><th>Vật tư</th><th className="num">Yêu cầu</th><th className="num">Duyệt</th>{costs.canPrice && <th className="num">Thành tiền</th>}<th>Trạng thái</th><th>Hoàn tất</th></tr></thead>
+          <tbody>{pgT.shown.map(({ t: x, l, c }) => (
             <tr key={l.id}><td className="nowrap"><b className="mono">{x.code}</b><div className="item-code">{fmtDateTime(x.requested_at)}</div></td>
               <td className="small nowrap">{x.to_branch_name} ← {x.from_branch_name}</td>
               <td><span className="item-name">{l.item_name}</span></td>
               <td className="num">{U(l.qty_requested, l.item_id, l.unit)}</td><td className="num">{l.qty_approved == null ? '—' : U(l.qty_approved, l.item_id, l.unit, { bare: true })}</td>
+              {costs.canPrice && <td className="num nowrap">{!c?.qty ? '—' : c.amount == null ? <span className="text-warning small">Chưa có giá</span> : <>{fmtMoney(c.amount)}{c.est && <div className="item-code">tạm tính</div>}</>}</td>}
               <td><Badge tone={TRANSFER_STATUS[x.status].tone}>{TRANSFER_STATUS[x.status].label}</Badge></td>
               <td className="small">{x.received_at ? fmtDateTime(x.received_at) : x.closed_at ? fmtDateTime(x.closed_at) : '—'}</td></tr>
           ))}</tbody>

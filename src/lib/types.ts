@@ -39,6 +39,8 @@ export type TransferLine = {
   qty_requested: number; qty_approved: number | null; qty_received: number | null;
   /** còn dùng được ở chi nhánh cấp (chỉ có khi phiếu chưa gửi) */
   src_usable?: number | null;
+  /** giá vốn theo đơn vị dùng, chốt lúc gửi (chỉ có khi được xem giá; null = chưa chốt) */
+  unit_cost?: number | null;
   lots: { lot_no: string; expiry_date: string | null; qty: number }[];
 };
 export type Transfer = {

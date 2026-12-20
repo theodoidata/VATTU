@@ -438,7 +438,7 @@ export function UnitInput({ value, onCommit, disabled, width = 84 }: { value: st
 }
 
 /** Đơn vị 2 cấp của từng vật tư (lấy từ danh mục đã nhớ trong phiên) → định dạng "1 hộp 1 sợi" */
-function useUnitMap() {
+export function useUnitMap() {
   const items = useRpc<Item[]>('list_items');
   return useMemo(() => new Map((items.data ?? []).map(i => [i.id, i as UnitInfo])), [items.data]);
 }

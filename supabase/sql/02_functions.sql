@@ -197,6 +197,19 @@ language sql stable security definer set search_path = public, app as $$
    where branch_id = p_branch and item_id = p_item and (expiry_date is null or expiry_date >= app.today())
 $$;
 
+-- Giá vốn hiện tại của 1 vật tư theo đơn vị dùng (cùng quy tắc với list_prices: ngày mới nhất thắng)
+create or replace function app.current_cost(p_item int) returns numeric
+language sql stable security definer set search_path = public, app as $$
+  select base_price from (
+    select rl.unit_price * rl.input_qty / rl.qty as base_price, d.receipt_date as d, d.created_at as at
+      from receipt_lines rl join receipt_docs d on d.id = rl.doc_id
+     where rl.item_id = p_item and rl.unit_price > 0
+    union all
+    select ip.base_price, (ip.created_at at time zone 'Asia/Ho_Chi_Minh')::date, ip.created_at
+      from item_prices ip where ip.item_id = p_item) u
+  order by d desc, at desc limit 1
+$$;
+
 create or replace function app.transfer_json(p_id bigint) returns jsonb
 language sql stable security definer set search_path = public, app as $$
   select to_jsonb(t) || jsonb_build_object(
@@ -214,9 +227,11 @@ language sql stable security definer set search_path = public, app as $$
       select 1 from transfer_lines x where x.transfer_id = t.id
          and app.usable_qty(t.from_branch_id, x.item_id) < coalesce(x.qty_approved, x.qty_requested)),
     'lines', coalesce((
-      select jsonb_agg(to_jsonb(l) || jsonb_build_object(
+      select jsonb_agg((to_jsonb(l) - 'unit_cost') || jsonb_build_object(
                'item_code', i.code, 'item_name', i.name, 'unit', i.unit,
                'src_usable', case when t.status in ('pending', 'approved') then app.usable_qty(t.from_branch_id, l.item_id) end)
+             -- giá vốn chỉ gửi cho người có quyền xem giá
+             || case when (select app.has('inv_price_view')) then jsonb_build_object('unit_cost', l.unit_cost) else '{}'::jsonb end
              order by l.id)
         from transfer_lines l join items i on i.id = l.item_id
        where l.transfer_id = t.id), '[]'::jsonb))
@@ -797,7 +812,8 @@ begin
   update usage_lines set qty = qty * v_n,
          lots = coalesce((select jsonb_agg(x || jsonb_build_object('qty', (x->>'qty')::numeric * v_n)) from jsonb_array_elements(lots) x), '[]'::jsonb)
    where item_id = v_id;
-  update transfer_lines set qty_requested = qty_requested * v_n, qty_approved = qty_approved * v_n, qty_received = qty_received * v_n,
+  update item_prices set base_price = base_price / v_n where item_id = v_id;   -- unit_price / unit giữ nguyên (vẫn là giá 1 "hộp")
+  update transfer_lines set qty_requested = qty_requested * v_n, qty_approved = qty_approved * v_n, qty_received = qty_received * v_n, unit_cost = unit_cost / v_n,
          lots = coalesce((select jsonb_agg(x || jsonb_build_object('qty', (x->>'qty')::numeric * v_n)) from jsonb_array_elements(lots) x), '[]'::jsonb)
    where item_id = v_id;
   update stocktake_lines set system_qty = system_qty * v_n, counted_qty = counted_qty * v_n where item_id = v_id;
@@ -1290,7 +1306,7 @@ begin
     for l in select * from transfer_lines where transfer_id = t.id and qty_approved > 0 loop
       v_lots := app.take_stock(t.from_branch_id, l.item_id, l.qty_approved, 'transfer_out', app.today(),
                                'Chuyển đến ' || app.branch_name(t.to_branch_id), 'transfer', t.id);
-      update transfer_lines set lots = v_lots where id = l.id;
+      update transfer_lines set lots = v_lots, unit_cost = app.current_cost(l.item_id) where id = l.id;
     end loop;
     update transfers set status = 'shipped', shipped_by = me.id, shipped_at = now() where id = t.id;
 

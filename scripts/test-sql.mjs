@@ -399,6 +399,25 @@ await ok('Giá vốn gõ tay trong danh mục: hàng loạt, theo hộp, phiếu
   await call(U(1), 'save_item_prices', { lines: [{ item_id: c, unit_price: 5 }] });
   await call(U(1), 'delete_item', { id: c });   // có giá tay vẫn xóa được vật tư
 });
+await ok('Điều chuyển chốt giá vốn lúc gửi; chi nhánh không thấy giá; đặt quy đổi thì giá chia lại', async () => {
+  const id = (await db.query("insert into items (code, name, unit) values ('DCG-1', 'Thử giá điều chuyển', 'hộp') returning id")).rows[0].id;
+  await call(U(1), 'record_receipt', { branch_id: 5, lines: [{ item_id: id, qty: 20, unit_mode: 'base' }] });
+  const push = () => call(U(3), 'push_transfer', { to_branch_id: 8, lines: [{ item_id: id, qty: 4 }] });
+  const get = async (u, tid) => (await call(u, 'list_transfers')).find(x => x.id === tid);
+  const t0 = await push();
+  assert((await get(U(1), t0.id)).lines[0].unit_cost === null, 'chưa có giá thì để trống');
+  await call(U(1), 'save_item_prices', { lines: [{ item_id: id, unit_price: 50000 }] });
+  const t1 = await push();
+  assert(!('unit_cost' in t1.lines[0]), 'kho chi nhánh không được thấy giá');
+  await call(U(1), 'save_item_prices', { lines: [{ item_id: id, unit_price: 70000 }] });
+  assert(Number((await get(U(1), t1.id)).lines[0].unit_cost) === 50000, 'giá đã chốt không đổi');
+  assert(!('unit_cost' in (await get(U(2), t1.id)).lines[0]), 'list_transfers lộ giá');
+  assert((await call(U(2), 'report_transfers', {})).every(x => x.lines.every(l => !('unit_cost' in l))), 'báo cáo lộ giá');
+  await call(U(1), 'set_item_conversion', { item_id: id, small_unit: 'cái', factor: 10 });
+  const l = (await get(U(1), t1.id)).lines[0];
+  assert(Number(l.unit_cost) * Number(l.qty_approved) === 200000, 'thành tiền phải giữ nguyên sau quy đổi');
+  assert(Number((await call(U(1), 'list_prices', {}))[String(id)].base_price) === 7000, 'giá tay phải chia theo quy đổi');
+});
 await ok('Không có tồn âm', async () => assert(Number((await db.query('select count(*) c from stock_lots where qty<0')).rows[0].c) === 0));
 await ok('Sổ kho khớp tồn từng lô', async () => {
   const bal = (await db.query(`select count(*) c from (select l.id from stock_lots l left join movements m on m.lot_id=l.id

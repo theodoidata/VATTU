@@ -3,7 +3,8 @@ import { Plus, Trash2, Send, Check, X, PackageCheck, Truck, Lightbulb, Download,
 import { esc, printPage } from '../lib/print';
 import { useApp, type AppCtx } from '../lib/app-context';
 import { Badge, Empty, Field, ItemPicker, ItemQtyInput, Loading, UnitCell, useIsMobile, Modal, PageHeader, ReasonModal, DeleteDocButton, useAction, useRpc, usePaged, useUnits } from '../components/ui';
-import { TRANSFER_STATUS, fmtDate, fmtDateTime, fmtQty, fmtUnits, hasPack } from '../lib/format';
+import { CostCell, CostTotal, costNote, useCosts } from '../components/cost';
+import { TRANSFER_STATUS, fmtDate, fmtDateTime, fmtMoney, fmtQty, fmtUnits, hasPack } from '../lib/format';
 import type { Item, MatrixRow, StockRow, Transfer, TransferLine } from '../lib/types';
 import { handoff } from '../lib/handoff';
 import { exportExcel, sheet } from '../lib/excel';
@@ -23,6 +24,7 @@ export default function TransfersPage() {
   const app = useApp();
   const { branchId, branches, has, canAct } = app;
   const U = useUnits();
+  const costs = useCosts();
   const branch = branches.find(b => b.id === branchId);
   const list = useRpc<Transfer[]>('list_transfers', { limit: 300 });
   const [tab, setTab] = useState<Tab>('todo');
@@ -60,12 +62,17 @@ export default function TransfersPage() {
         </div>
         {tab === 'buy' ? <BuyList branchId={branchId} branchName={branch?.name ?? ''} onOpen={setOpenId} /> : list.loading ? <Loading /> : list.error ? <div className="notice danger">{list.error}</div> : rows.length === 0 ? <Empty>Không có phiếu điều chuyển.</Empty> : (
           <><div className="table-wrap cards-sm"><table className="data">
-            <thead><tr><th>Mã phiếu</th><th>Chi nhánh xin (A)</th><th>Chi nhánh cấp (B)</th><th>Vật tư</th><th>Trạng thái</th><th>Ngày tạo</th><th>Người tạo</th></tr></thead>
+            <thead><tr><th>Mã phiếu</th><th>Chi nhánh xin (A)</th><th>Chi nhánh cấp (B)</th><th>Vật tư</th>{costs.canPrice && <th className="num">Giá trị</th>}<th>Trạng thái</th><th>Ngày tạo</th><th>Người tạo</th></tr></thead>
             <tbody>{pg.shown.map(t => (
               <tr key={t.id} className="clickable" onClick={() => setOpenId(t.id)}>
                 <td><b className="mono">{t.code}</b>{transferNeedsMe(t, app) && <div><Badge tone="danger">Cần bạn xử lý</Badge></div>}</td>
                 <td>{t.to_branch_name}</td><td>{t.from_branch_name}</td>
                 <td className="small">{t.lines.slice(0, 2).map(l => `${l.item_name} ×${U(l.qty_approved ?? l.qty_requested, l.item_id, l.unit)}`).join('; ')}{t.lines.length > 2 && ` … +${t.lines.length - 2}`}</td>
+                {costs.canPrice && <td className="num nowrap">{(() => {
+                  const c = costs.transfer(t);
+                  if (!c || (!c.total && c.missing)) return <span className="muted small">{c ? 'Chưa có giá' : '—'}</span>;
+                  return <><b>{fmtMoney(c.total)}</b>{c.missing > 0 ? <div className="item-code text-warning">thiếu {c.missing} giá</div> : c.est && <div className="item-code">tạm tính</div>}</>;
+                })()}</td>}
                 <td><Badge tone={TRANSFER_STATUS[t.status].tone}>{TRANSFER_STATUS[t.status].label}</Badge>
                   {t.kind === 'push' && <div><Badge tone="info">Cấp chủ động</Badge></div>}{t.has_shortage && <div><Badge tone="danger">Nhận thiếu</Badge></div>}
                   {t.awaiting_stock && <div><Badge tone="warning">Chờ hàng về</Badge></div>}</td>
@@ -146,6 +153,7 @@ let seq = 1;
 function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number | null) => void }) {
   const { branchId, branches, canViewAll } = useApp();
   const U = useUnits();
+  const costs = useCosts();
   const items = useRpc<Item[]>('list_items');
   const matrix = useRpc<MatrixRow[]>(canViewAll ? 'get_stock_matrix' : null);
   const [draft] = useState(() => { const d = handoff.transferDraft; handoff.transferDraft = undefined; return d; });
@@ -184,6 +192,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
   const set = (key: number, patch: Partial<Line>) => setLines(ls => ls.map(l => (l.key === key ? { ...l, ...patch } : l)));
   const valid = lines.filter(l => l.item_id && Number(l.qty) > 0);
   const noSrc = valid.filter(l => !l.src);
+  const reqCost = costs.sum(valid.map(l => costs.line(l.item_id, Number(l.qty))));
   const short = canViewAll ? valid.filter(l => l.src && Number(cell(l.item_id, l.src).usable) < Number(l.qty)) : [];
   const bySrc = useMemo(() => {
     const m = new Map<number, Line[]>();
@@ -272,6 +281,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
                 return <li key={l.key}>{it?.name}: <b>{U(l.qty, l.item_id, it?.unit)}</b>{lack && <span className="text-warning"> · chờ hàng về</span>}</li>;
               })}</ul>
             </div>))}
+          {costs.canPrice && <p className="small" style={{ marginTop: 0 }}><CostTotal c={reqCost} /></p>}
           {short.length > 0 && <p className="small text-warning" style={{ marginTop: 0 }}>Có {short.length} vật tư chi nhánh cấp chưa đủ hàng — phiếu vẫn gửi được, sẽ chờ hàng về.</p>}
           <Field label="Ghi chú / lý do"><textarea className="input" value={note} onChange={e => setNote(e.target.value)} placeholder="VD: cần gấp cho ca implant thứ 7" /></Field>
         </>}
@@ -283,6 +293,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
     <Modal size="xwide" title={`Yêu cầu điều chuyển về ${nameOf(branchId)}`} onClose={onClose} footer={<>
       <div className="foot-summary small">
         {bySrc.length > 0 ? <>Sẽ gửi <b>{bySrc.length} phiếu</b>: {bySrc.map(([src, ls]) => `${nameOf(src)} (${ls.length} vật tư)`).join(' · ')}</> : <span className="muted">Chọn vật tư và nhập số lượng cần xin.</span>}
+        {costs.canPrice && valid.length > 0 && <div><CostTotal c={reqCost} /></div>}
         {noSrc.length > 0 && <div className="text-danger">{noSrc.length} dòng chưa chọn chi nhánh cấp.</div>}
         {short.length > 0 && <div className="text-warning">{short.length} dòng chi nhánh cấp không đủ hàng, nên chọn chi nhánh khác.</div>}
       </div>
@@ -291,7 +302,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
     </>}>
       <div className="table-wrap"><table className="data lines-table transfer-lines">
         <thead><tr>
-          <th style={{ minWidth: 200 }}>Vật tư cần</th><th className="num" style={{ width: 110 }}>Số lượng</th><th style={{ width: 96 }}>Đơn vị</th>
+          <th style={{ minWidth: 200 }}>Vật tư cần</th><th className="num" style={{ width: 110 }}>Số lượng</th><th style={{ width: 96 }}>Đơn vị</th>{costs.canPrice && <th className="num" style={{ width: 120 }}>Thành tiền</th>}
           <th style={{ width: 130 }}>Xin từ chi nhánh</th><th style={{ width: 40 }} />
           {canViewAll && others.map(b => <th key={b.id} className="num br-col" title={`Còn dùng được ở ${b.name}`}>{b.name}</th>)}
         </tr></thead>
@@ -302,6 +313,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
               <td><ItemPicker items={activeItems} value={l.item_id} onChange={id => set(l.key, { item_id: id, manual: false })} exclude={lines.filter(x => x.key !== l.key).map(x => x.item_id!).filter(Boolean)} /></td>
               <td className="num"><ItemQtyInput itemId={l.item_id} unit={it?.unit} value={l.qty} onChange={v => set(l.key, { qty: v })} /></td>
               <td><UnitCell itemId={l.item_id} unit={it?.unit} /></td>
+              {costs.canPrice && <td className="num"><CostCell c={l.item_id ? costs.line(l.item_id, Number(l.qty), null, it?.unit) : undefined} /></td>}
               <td><select className="select sm" style={{ width: '100%' }} value={l.src ?? ''} onChange={e => set(l.key, { src: e.target.value ? Number(e.target.value) : null, manual: true })}>
                 <option value="">— Chọn —</option>{others.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select></td>
@@ -335,6 +347,7 @@ type PushLine = { key: number; item_id: number | null; qty: string };
 /** Chi nhánh đang xem (B) chủ động cấp hàng cho chi nhánh khác: trừ kho ngay, bên nhận chỉ cần xác nhận */
 function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
   const { branchId, branches } = useApp();
+  const costs = useCosts();
   // Lấy cả danh mục: vật tư hết hàng vẫn tìm thấy (hiện "hết hàng"), chỉ không gửi được
   const stock = useRpc<StockRow[]>('get_stock', { branch_id: branchId, all: true });
   const [to, setTo] = useState<number | ''>('');
@@ -352,6 +365,7 @@ function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id
   const set = (key: number, patch: Partial<PushLine>) => setLines(ls => ls.map(l => (l.key === key ? { ...l, ...patch } : l)));
   const valid = lines.filter(l => l.item_id && Number(l.qty) > 0);
   const over = valid.filter(l => Number(l.qty) > Number(byId.get(l.item_id!)?.usable_qty ?? 0));
+  const pushCost = costs.sum(valid.map(l => costs.line(l.item_id, Number(l.qty))));
   const fromName = branches.find(b => b.id === branchId)?.name;
   const isMobile = useIsMobile();
   const [step, setStep] = useState(1);
@@ -398,7 +412,8 @@ function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id
       </>}
       {step === 2 && <>
         <div className="wiz-sum"><b>Gửi đến {branches.find(b => b.id === to)?.name}</b>
-          <ul>{valid.map(l => { const r = byId.get(l.item_id!); return <li key={l.key}>{r?.name}: <b>{fmtUnits(l.qty, r)}</b></li>; })}</ul></div>
+          <ul>{valid.map(l => { const r = byId.get(l.item_id!); return <li key={l.key}>{r?.name}: <b>{fmtUnits(l.qty, r)}</b></li>; })}</ul>
+          {costs.canPrice && <CostTotal c={pushCost} />}</div>
         <Field label="Ghi chú"><textarea className="input" value={note} onChange={e => setNote(e.target.value)} placeholder="VD: bổ sung định kỳ tháng 11" /></Field>
         <p className="muted small" style={{ marginBottom: 0 }}>Bấm “Gửi hàng” là kho {fromName} bị trừ ngay. Chi nhánh nhận kiểm hàng rồi bấm “Đã nhận”.</p>
       </>}
@@ -409,6 +424,7 @@ function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id
       <div className="foot-summary small">
         {over.length > 0 ? <span className="text-danger">{over.length} dòng vượt số còn dùng được.</span>
           : valid.length > 0 && to ? <>Gửi <b>{valid.length} vật tư</b> đến <b>{branches.find(b => b.id === to)?.name}</b>, kho {fromName} bị trừ ngay.</> : <span className="muted">Chọn chi nhánh nhận và vật tư cần gửi.</span>}
+        {costs.canPrice && valid.length > 0 && <div><CostTotal c={pushCost} /></div>}
       </div>
       <button className="btn" onClick={onClose}>Đóng</button>
       <button className="btn btn-primary" disabled={busy || !valid.length || !to || over.length > 0} onClick={submit}><Truck size={16} /> Gửi hàng</button>
@@ -423,7 +439,7 @@ function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id
       </div>
       {stock.loading ? <Loading /> : (
         <div className="table-wrap cards-sm"><table className="data lines-table">
-          <thead><tr><th style={{ minWidth: 260 }}>Vật tư gửi đi</th><th className="num" style={{ width: 150 }}>Số lượng</th><th style={{ width: 100 }}>Đơn vị</th><th className="num" style={{ width: 140 }}>Còn dùng được</th><th style={{ width: 40 }} /></tr></thead>
+          <thead><tr><th style={{ minWidth: 260 }}>Vật tư gửi đi</th><th className="num" style={{ width: 150 }}>Số lượng</th><th style={{ width: 100 }}>Đơn vị</th><th className="num" style={{ width: 140 }}>Còn dùng được</th>{costs.canPrice && <th className="num" style={{ width: 130 }}>Thành tiền</th>}<th style={{ width: 40 }} /></tr></thead>
           <tbody>{lines.map(l => {
             const r = l.item_id ? byId.get(l.item_id) : undefined;
             const bad = r && Number(l.qty) > Number(r.usable_qty);
@@ -433,6 +449,7 @@ function PushModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id
                 <td className="num"><ItemQtyInput itemId={l.item_id} unit={r?.unit} value={l.qty} onChange={v => set(l.key, { qty: v })} bad={Boolean(bad)} /></td>
                 <td><UnitCell itemId={l.item_id} unit={r?.unit} /></td>
                 <td className="num">{r ? (Number(r.usable_qty) > 0 ? <span className={bad ? 'text-danger' : ''}>{fmtUnits(r.usable_qty, r)}</span> : <span className="text-danger">Hết hàng</span>) : ''}</td>
+                {costs.canPrice && <td className="num"><CostCell c={l.item_id ? costs.line(l.item_id, Number(l.qty), null, r?.unit) : undefined} /></td>}
                 <td><button className="btn btn-ghost btn-sm icon-only" onClick={() => setLines(ls => ls.length > 1 ? ls.filter(x => x.key !== l.key) : [{ key: seq++, item_id: null, qty: '' }])} aria-label="Xóa dòng"><Trash2 size={15} /></button></td>
               </tr>
             );
@@ -509,12 +526,20 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
   ];
   const currentIdx = steps.findIndex(x => !x.done);
   const bad = s === 'rejected' || s === 'cancelled';
+  const approving = s === 'pending' && has('inv_transfer_approve') && mine(t.from_branch_id);
+  const costs = useCosts();
+  const cost = costs.transfer(t, approving ? l => Number(approveQty[l.id] || 0) : undefined);
   const doPrint = () => {
+    const pc = costs.transfer(t);   // in theo số đã lưu trên phiếu; người không có quyền xem giá thì in không có tiền
+    const money = (v: number | null | undefined) => (v == null ? '' : esc(fmtMoney(v)));
     const rec = s === 'received';
     const rows = t.lines.map((l, i) => `<tr><td class="num">${i + 1}</td><td>${esc(l.item_code)}</td><td>${esc(l.item_name)}</td>
       <td class="num">${esc(U(l.qty_requested, l.item_id, l.unit))}</td><td class="num">${l.qty_approved == null ? '' : esc(U(l.qty_approved, l.item_id, l.unit))}</td>
       ${rec ? `<td class="num">${esc(U(l.qty_received ?? l.qty_approved, l.item_id, l.unit))}</td>` : ''}
-      <td>${esc(l.lots.map(x => `${x.lot_no || '—'}${x.expiry_date ? ' (HSD ' + fmtDate(x.expiry_date) + ')' : ''} ×${U(x.qty, l.item_id, l.unit)}`).join('; '))}</td></tr>`).join('');
+      <td>${esc(l.lots.map(x => `${x.lot_no || '—'}${x.expiry_date ? ' (HSD ' + fmtDate(x.expiry_date) + ')' : ''} ×${U(x.qty, l.item_id, l.unit)}`).join('; '))}</td>
+      ${pc ? `<td class="num">${esc(pc.byLine.get(l.id)?.price)}</td><td class="num">${money(pc.byLine.get(l.id)?.amount)}</td>` : ''}</tr>`).join('');
+    const span = rec ? 8 : 7;
+    const foot = !pc ? '' : `<tfoot><tr><td colspan="${span}" class="num">Tổng giá trị ${rec || s === 'shipped' ? 'đã gửi' : ''}</td><td class="num">${money(pc.total)}</td></tr>${pc.short ? `<tr><td colspan="${span}" class="num">Giá trị thực nhận</td><td class="num">${money(pc.received)}</td></tr>` : ''}</tfoot>`;
     printPage({
       title: 'Phiếu điều chuyển vật tư', subtitle: `Số ${t.code} · ngày ${fmtDate(t.requested_at)}`, branch: t.from_branch_name,
       meta: [
@@ -524,7 +549,8 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
         ['Người gửi', t.shipped_by_name ? `${t.shipped_by_name} · ${fmtDateTime(t.shipped_at)}` : null], ['Người nhận', t.received_by_name ? `${t.received_by_name} · ${fmtDateTime(t.received_at)}` : null],
         ...(t.note ? [['Ghi chú', t.note] as [string, string]] : []),
       ],
-      body: `<table><thead><tr><th class="num">STT</th><th>Mã</th><th>Vật tư</th><th class="num">${t.kind === 'push' ? 'Cấp' : 'Yêu cầu'}</th><th class="num">Duyệt cấp</th>${rec ? '<th class="num">Thực nhận</th>' : ''}<th>Lô đã gửi</th></tr></thead><tbody>${rows}</tbody></table>`
+      body: `<table><thead><tr><th class="num">STT</th><th>Mã</th><th>Vật tư</th><th class="num">${t.kind === 'push' ? 'Cấp' : 'Yêu cầu'}</th><th class="num">Duyệt cấp</th>${rec ? '<th class="num">Thực nhận</th>' : ''}<th>Lô đã gửi</th>${pc ? '<th class="num">Đơn giá</th><th class="num">Thành tiền</th>' : ''}</tr></thead><tbody>${rows}</tbody>${foot}</table>`
+        + (pc && costNote(pc) ? `<p>Giá trị: ${esc(costNote(pc))}.</p>` : '')
         + (t.receive_note ? `<p>Ghi chú khi nhận: ${esc(t.receive_note)}</p>` : ''),
       signatures: ['Người lập phiếu', `Bên cấp (${t.from_branch_name})`, `Bên nhận (${t.to_branch_name})`],
     });
@@ -558,7 +584,7 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
       {bad && <div className="notice danger">{s === 'rejected' ? 'Bị từ chối' : 'Đã hủy'} bởi {t.closed_by_name} lúc {fmtDateTime(t.closed_at)}{t.reject_reason ? `: ${t.reject_reason}` : ''}</div>}
       {t.receive_note && <div className={`notice${t.has_shortage ? ' danger' : ''}`}>Ghi chú khi nhận: {t.receive_note}</div>}
       <div className="table-wrap cards-sm"><table className="data">
-        <thead><tr><th>Vật tư</th><th className="num">{t.kind === 'push' ? 'Cấp' : 'Yêu cầu'}</th><th className="num">Duyệt cấp</th><th>Lô đã gửi</th>{s === 'received' && <th className="num">Thực nhận</th>}</tr></thead>
+        <thead><tr><th>Vật tư</th><th className="num">{t.kind === 'push' ? 'Cấp' : 'Yêu cầu'}</th><th className="num">Duyệt cấp</th><th>Lô đã gửi</th>{s === 'received' && <th className="num">Thực nhận</th>}{cost && <th className="num">Thành tiền</th>}</tr></thead>
         <tbody>{t.lines.map(l => (
           <tr key={l.id}>
             <td><span className="item-name">{l.item_name}</span> <span className="item-code">{l.item_code}</span></td>
@@ -570,9 +596,14 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
             {s === 'received' && <td className="num">{l.qty_received == null || Number(l.qty_received) >= Number(l.qty_approved ?? 0)
               ? U(l.qty_received ?? l.qty_approved, l.item_id, l.unit)
               : <b className="text-danger">{U(l.qty_received, l.item_id, l.unit)} (thiếu {U(Number(l.qty_approved) - Number(l.qty_received), l.item_id, l.unit)})</b>}</td>}
+            {cost && <td className="num"><CostCell c={cost.byLine.get(l.id)} /></td>}
           </tr>
         ))}</tbody>
       </table></div>
+      {cost && <div style={{ textAlign: 'right', marginTop: 10 }}>
+        <CostTotal c={cost} label={s === 'shipped' || s === 'received' ? 'Tổng giá trị đã gửi' : 'Tổng giá trị'} />
+        {cost.short && <div>Giá trị thực nhận: <b>{fmtMoney(cost.received)}</b> <span className="text-danger">(thiếu {fmtMoney(cost.total - (cost.received ?? 0))})</span></div>}
+      </div>}
       {s === 'pending' && has('inv_transfer_approve') && mine(t.from_branch_id) && <p className="muted small">Có thể sửa số lượng duyệt (nhập 0 nếu không cấp vật tư đó). Hệ thống kiểm tra kho {t.from_branch_name} còn đủ hàng còn hạn.</p>}
       {s === 'approved' && <p className="muted small">Khi bấm “Đã gửi”, hệ thống tự trừ kho {t.from_branch_name} theo lô hết hạn sớm nhất trước, và lô/hạn dùng sẽ được chuyển nguyên sang {t.to_branch_name}.</p>}
 

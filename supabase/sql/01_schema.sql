@@ -207,6 +207,8 @@ create table if not exists transfer_lines (
 );
 -- Số A thực nhận (null = phiếu cũ, coi như nhận đủ). Nhỏ hơn số đã gửi = nhận thiếu, phần thiếu ghi lại để BGĐ xử lý.
 alter table transfer_lines add column if not exists qty_received numeric(12,2) check (qty_received >= 0);
+-- Giá vốn (theo đơn vị dùng) CHỐT lúc gửi hàng; null = phiếu cũ / vật tư chưa có giá → web tạm tính theo giá hiện tại
+alter table transfer_lines add column if not exists unit_cost numeric(18,6);
 
 create table if not exists stocktakes (
   id            bigserial primary key,
