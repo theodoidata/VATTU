@@ -372,18 +372,16 @@ function UsageReport() {
   const costRows = byBranch.length > 1 ? [...byBranch, allCost] : byBranch;
   const usageNote = (x: UsageCost) => costNote(x).replace('vật tư', 'dòng');
   const sum = useMemo(() => {
-    const m = new Map<number, { item_id: number; item_code: string; item_name: string; unit: string; group_name: string | null; total: number; by: Record<number, number>; waste: number; cost: number; missing: number }>();
+    const m = new Map<number, { item_id: number; item_code: string; item_name: string; unit: string; group_name: string | null; total: number; by: Record<number, number>; cost: number; missing: number }>();
     for (const x of data) {
-      const e = m.get(x.item_id) ?? { item_id: x.item_id, item_code: x.item_code, item_name: x.item_name, unit: x.unit, group_name: x.group_name, total: 0, by: {}, waste: 0, cost: 0, missing: 0 };
+      const e = m.get(x.item_id) ?? { item_id: x.item_id, item_code: x.item_code, item_name: x.item_name, unit: x.unit, group_name: x.group_name, total: 0, by: {}, cost: 0, missing: 0 };
       if (x.c?.amount == null) e.missing++; else e.cost += x.c.amount;
       e.total += Number(x.qty); e.by[x.branch_id] = (e.by[x.branch_id] ?? 0) + Number(x.qty);
-      if (x.reason !== 'Điều trị') e.waste += Number(x.qty);
       m.set(x.item_id, e);
     }
     return [...m.values()].sort((a, b) => b.cost - a.cost || b.total - a.total);
   }, [data]);
   const shownBranches = branch ? branches.filter(b => b.id === branch) : branches.filter(b => data.some(x => x.branch_id === b.id));
-  const days = Math.max(1, Math.round((Date.parse(r.to) - Date.parse(r.from)) / 86400000) + 1);
   const pgS = usePaged(sum, [branch, r.from, r.to]);
   const pgD = usePaged(data, [branch, r.from, r.to]);
   const doExport = (print?: boolean) => (print ? printReport : exportExcel)(`Xuat-dung-${r.from}-${r.to}`, [
@@ -394,7 +392,7 @@ function UsageReport() {
     sheet('Tổng hợp', sum, [
       { header: 'Mã', get: x => x.item_code, width: 12 }, { header: 'Vật tư', get: x => x.item_name, width: 40 }, { header: 'Nhóm', get: x => x.group_name, width: 22 }, { header: 'ĐVT', get: x => x.unit, width: 8 },
       ...shownBranches.map(b => ({ header: b.name, get: (x: typeof sum[number]) => x.by[b.id] ?? 0, width: 12 })),
-      { header: 'Tổng', get: x => x.total, width: 10 }, { header: 'TB/ngày', get: x => Math.round((x.total / days) * 100) / 100, width: 10 }, { header: 'Hỏng/hủy', get: x => x.waste, width: 10 },
+      { header: 'Tổng', get: x => x.total, width: 10 },
       ...(costs.canPrice ? [{ header: 'Chi phí (đ)', get: (x: typeof sum[number]) => (x.missing && !x.cost ? 'Chưa có giá' : x.cost), width: 16 }] : []),
     ]),
     sheet('Chi tiết', data, [
@@ -426,11 +424,11 @@ function UsageReport() {
       </>}
       {u.loading ? <Loading /> : u.error ? <div className="notice danger">{u.error}</div> : !data.length ? <Empty>Không có dữ liệu xuất dùng.</Empty> : view === 'sum' ? (
         <><div className="table-wrap cards-sm"><table className="data">
-          <thead><tr><th>Vật tư</th>{shownBranches.map(b => <th key={b.id} className="num">{b.name}</th>)}<th className="num">Tổng</th><th className="num">TB/ngày</th><th className="num">Hỏng/hủy</th>{costs.canPrice && <th className="num">Chi phí</th>}</tr></thead>
+          <thead><tr><th>Vật tư</th>{shownBranches.map(b => <th key={b.id} className="num">{b.name}</th>)}<th className="num">Tổng</th>{costs.canPrice && <th className="num">Chi phí</th>}</tr></thead>
           <tbody>{pgS.shown.map(x => (
             <tr key={x.item_id}><td><span className="item-name">{x.item_name}</span> <span className="item-code">{x.unit}</span></td>
               {shownBranches.map(b => <td key={b.id} className="num">{x.by[b.id] ? U(x.by[b.id], x.item_id, x.unit, { bare: true }) : <span className="muted">·</span>}</td>)}
-              <td className="num"><b>{U(x.total, x.item_id, x.unit, { bare: true })}</b></td><td className="num">{fmtQty(x.total / days)}</td><td className="num">{x.waste ? U(x.waste, x.item_id, x.unit, { bare: true }) : ''}</td>
+              <td className="num"><b>{U(x.total, x.item_id, x.unit, { bare: true })}</b></td>
               {costs.canPrice && <td className="num nowrap">{x.missing && !x.cost ? <span className="text-warning small">Chưa có giá</span> : <b>{fmtMoney(x.cost)}</b>}</td>}</tr>
           ))}</tbody>
         </table></div>{pgS.pager}</>
@@ -444,7 +442,6 @@ function UsageReport() {
           ))}</tbody>
         </table></div>{pgD.pager}</>
       )}
-      <p className="muted small">“TB/ngày” giúp đặt tồn tối thiểu: tối thiểu ≈ TB/ngày × (số ngày chờ hàng + 3).</p>
     </>
   );
 }

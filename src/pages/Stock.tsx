@@ -299,7 +299,7 @@ function MinModal({ row, branchId, onClose }: { row: StockRow; branchId: number;
       {row.min_is_custom && <button className="btn" disabled={busy} onClick={() => save(null)}>Về mức mặc định</button>}
       <button className="btn btn-primary" disabled={busy || v === '' || Number(v) < 0} onClick={() => save(v)}>Lưu</button>
     </>}>
-      <p style={{ marginTop: 0 }}><b>{row.name}</b><br /><span className="muted small">Áp dụng riêng cho chi nhánh đang xem. Gợi ý: lượng dùng TB/ngày × (số ngày chờ hàng + 3).</span></p>
+      <p style={{ marginTop: 0 }}><b>{row.name}</b><br /><span className="muted small">Áp dụng riêng cho chi nhánh đang xem.</span></p>
       <Field label={`Tối thiểu (${hasPack(row) ? `${row.purchase_unit} + ${row.unit}` : row.unit})`}><div><QtyInput value={v} onChange={setV} unit={row} width={120} autoFocus /></div></Field>
     </Modal>
   );
