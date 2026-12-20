@@ -341,7 +341,7 @@ function TransferReport() {
 }
 
 type UsageRow = { doc_id: number; usage_date: string; branch_id: number; branch_name: string; item_id: number; item_code: string; item_name: string; unit: string; group_name: string | null; qty: number; reason: string; lots: { lot_no: string; expiry_date: string | null; qty: number }[]; note: string | null; created_by_name: string | null; unit_cost?: number | null };
-type UsageCost = { name: string; docs: number; total: number; treat: number; waste: number; missing: number; est: boolean };
+type UsageCost = { name: string; docs: number; total: number; missing: number; est: boolean };
 
 function UsageReport() {
   const { has, branches } = useApp();
@@ -358,17 +358,17 @@ function UsageReport() {
   const byBranch = useMemo(() => {
     const m = new Map<number, UsageCost & { ids: Set<number> }>();
     if (costs.canPrice) for (const x of data) {
-      const e = m.get(x.branch_id) ?? { name: x.branch_name, docs: 0, total: 0, treat: 0, waste: 0, missing: 0, est: false, ids: new Set<number>() };
+      const e = m.get(x.branch_id) ?? { name: x.branch_name, docs: 0, total: 0, missing: 0, est: false, ids: new Set<number>() };
       const v = x.c!.amount;
       e.ids.add(x.doc_id); e.docs = e.ids.size;
       if (v == null) e.missing++;
-      else { e.total += v; if (x.reason === 'Điều trị') e.treat += v; else e.waste += v; e.est ||= x.c!.est; }
+      else { e.total += v; e.est ||= x.c!.est; }
       m.set(x.branch_id, e);
     }
     return [...m.values()].sort((a, b) => b.total - a.total);
   }, [data, costs]);
-  const allCost = byBranch.reduce<UsageCost>((a, x) => ({ name: a.name, docs: a.docs + x.docs, total: a.total + x.total, treat: a.treat + x.treat, waste: a.waste + x.waste, missing: a.missing + x.missing, est: a.est || x.est }),
-    { name: 'Tổng cộng', docs: 0, total: 0, treat: 0, waste: 0, missing: 0, est: false });
+  const allCost = byBranch.reduce<UsageCost>((a, x) => ({ name: a.name, docs: a.docs + x.docs, total: a.total + x.total, missing: a.missing + x.missing, est: a.est || x.est }),
+    { name: 'Tổng cộng', docs: 0, total: 0, missing: 0, est: false });
   const costRows = byBranch.length > 1 ? [...byBranch, allCost] : byBranch;
   const usageNote = (x: UsageCost) => costNote(x).replace('vật tư', 'dòng');
   const sum = useMemo(() => {
@@ -387,7 +387,7 @@ function UsageReport() {
   const doExport = (print?: boolean) => (print ? printReport : exportExcel)(`Xuat-dung-${r.from}-${r.to}`, [
     ...(costRows.length ? [sheet('Chi phí theo chi nhánh', costRows, [
       { header: 'Chi nhánh', get: x => x.name, width: 18 }, { header: 'Số phiếu', get: x => x.docs, width: 10 }, { header: 'Chi phí xuất dùng (đ)', get: x => x.total, width: 20 },
-      { header: 'Điều trị (đ)', get: x => x.treat, width: 16 }, { header: 'Hỏng / hủy / khác (đ)', get: x => x.waste, width: 20 }, { header: 'Ghi chú', get: usageNote, width: 34 },
+      { header: 'Ghi chú', get: usageNote, width: 34 },
     ])] : []),
     sheet('Tổng hợp', sum, [
       { header: 'Mã', get: x => x.item_code, width: 12 }, { header: 'Vật tư', get: x => x.item_name, width: 40 }, { header: 'Nhóm', get: x => x.group_name, width: 22 }, { header: 'ĐVT', get: x => x.unit, width: 8 },
@@ -414,10 +414,9 @@ function UsageReport() {
       </div>
       {!u.loading && !u.error && costRows.length > 0 && <>
         <div className="table-wrap cards-sm" style={{ marginBottom: 6 }}><table className="data">
-          <thead><tr><th>Chi nhánh</th><th className="num">Số phiếu</th><th className="num">Chi phí xuất dùng</th><th className="num">Điều trị</th><th className="num">Hỏng / hủy / khác</th><th>Ghi chú</th></tr></thead>
+          <thead><tr><th>Chi nhánh</th><th className="num">Số phiếu</th><th className="num">Chi phí xuất dùng</th><th>Ghi chú</th></tr></thead>
           <tbody>{costRows.map(x => (
-            <tr key={x.name}><td>{x === allCost ? <b>{x.name}</b> : x.name}</td><td className="num">{x.docs}</td><td className="num"><b>{fmtMoney(x.total)}</b></td><td className="num">{fmtMoney(x.treat)}</td>
-              <td className="num">{x.waste > 0 ? <span className="text-danger">{fmtMoney(x.waste)}</span> : <span className="muted">—</span>}</td>
+            <tr key={x.name}><td>{x === allCost ? <b>{x.name}</b> : x.name}</td><td className="num">{x.docs}</td><td className="num"><b>{fmtMoney(x.total)}</b></td>
               <td className={`small ${x.missing ? 'text-warning' : 'muted'}`}>{usageNote(x) || '—'}</td></tr>))}</tbody>
         </table></div>
         <p className="muted small" style={{ marginTop: 0 }}>Giá vốn chốt lúc ghi xuất dùng; “tạm tính” là phiếu ghi trước khi có giá, đang lấy theo giá vốn hiện tại.</p>
