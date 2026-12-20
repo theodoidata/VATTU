@@ -72,7 +72,7 @@ export default function TransfersPage() {
             <thead><tr><th>Mã phiếu</th><th>Bên chuyển (A)</th><th>Bên nhận (B)</th><th>Vật tư</th>{costs.canPrice && <th className="num">Giá trị</th>}<th>Trạng thái</th><th>Ngày tạo</th><th>Người tạo</th></tr></thead>
             <tbody>{pg.shown.map(t => (
               <tr key={t.id} className="clickable" onClick={() => setOpenId(t.id)}>
-                <td><b className="mono">{t.code}</b>{transferNeedsMe(t, app) && <div><Badge tone="danger">Cần bạn xử lý</Badge></div>}</td>
+                <td className="nowrap"><b className="mono">{t.code}</b>{transferNeedsMe(t, app) && <div><Badge tone="danger">Cần bạn xử lý</Badge></div>}</td>
                 <td>{t.from_branch_name}</td><td>{t.to_branch_name}</td>
                 <td className="small">{t.lines.slice(0, 2).map(l => `${l.item_name} ×${U(l.qty_approved ?? l.qty_requested, l.item_id, l.unit)}`).join('; ')}{t.lines.length > 2 && ` … +${t.lines.length - 2}`}</td>
                 {costs.canPrice && <td className="num nowrap">{(() => {
@@ -148,7 +148,7 @@ function BuyList({ branchId, branchName, onOpen }: { branchId: number; branchNam
             <td className="num">{U(r.total, r.item_id, r.unit)}</td>
             <td className="num">{r.usable > 0 ? U(r.usable, r.item_id, r.unit) : <span className="text-danger">0</span>}</td>
             <td className="num">{r.need > 0 ? <b className="text-danger">{U(r.need, r.item_id, r.unit)}</b> : <span className="muted">Đủ</span>}</td>
-            <td className="small">{r.docs.map(d => <button key={d.id} className="link-btn mono" style={{ marginRight: 6 }} onClick={() => onOpen(d.id)}>{d.code}</button>)}</td>
+            <td className="small">{r.docs.map(d => <button key={d.id} className="link-btn mono nowrap" style={{ marginRight: 6 }} onClick={() => onOpen(d.id)}>{d.code}</button>)}</td>
           </tr>))}</tbody>
       </table></div></ListSm>{pg.pager}</>
     )}

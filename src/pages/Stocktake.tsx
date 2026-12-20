@@ -40,7 +40,7 @@ export default function StocktakePage() {
             <thead><tr><th>Phiếu</th><th>Phạm vi</th><th>Trạng thái</th><th className="num">Đã đếm</th><th className="num">Dòng lệch</th><th>Tạo bởi</th><th>Chốt bởi</th></tr></thead>
             <tbody>{pg.shown.map(s => (
               <tr key={s.id} className="clickable" onClick={() => setOpenId(s.id)}>
-                <td><b>KK #{s.id}</b><div className="item-code">{fmtDateTime(s.created_at)}{s.note ? ' · ' + s.note : ''}</div></td>
+                <td><b className="nowrap">KK #{s.id}</b><div className="item-code">{fmtDateTime(s.created_at)}{s.note ? ' · ' + s.note : ''}</div></td>
                 <td>{s.group_name ?? 'Toàn bộ vật tư'}</td>
                 <td><Badge tone={ST[s.status].tone}>{ST[s.status].label}</Badge></td>
                 <td className="num">{s.counted_count}/{s.line_count}</td>
