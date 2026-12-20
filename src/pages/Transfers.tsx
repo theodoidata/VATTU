@@ -3,6 +3,7 @@ import { Plus, Trash2, Send, Check, X, PackageCheck, Truck, Lightbulb, Download,
 import { esc, printPage } from '../lib/print';
 import { useApp, type AppCtx } from '../lib/app-context';
 import { Badge, Empty, Field, ItemPicker, ItemQtyInput, Loading, UnitCell, useIsMobile, Modal, PageHeader, ReasonModal, DeleteDocButton, useAction, useRpc, usePaged, useUnits } from '../components/ui';
+import { ListSm } from '../components/mobile-list';
 import { CostCell, CostTotal, costNote, useCosts } from '../components/cost';
 import { TRANSFER_STATUS, fmtDate, fmtDateTime, fmtMoney, fmtQty, fmtUnits, hasPack } from '../lib/format';
 import type { Item, MatrixRow, StockRow, Transfer, TransferLine } from '../lib/types';
@@ -25,6 +26,7 @@ export default function TransfersPage() {
   const { branchId, branches, has, canAct } = app;
   const U = useUnits();
   const costs = useCosts();
+  const isMobile = useIsMobile();
   const branch = branches.find(b => b.id === branchId);
   const list = useRpc<Transfer[]>('list_transfers', { limit: 300 });
   const [tab, setTab] = useState<Tab>('todo');
@@ -55,13 +57,18 @@ export default function TransfersPage() {
         </>} />
       <section className="panel">
         <div className="tabs">
-          {([['todo', 'Cần tôi xử lý'], ['in', `${branch?.name} xin hàng`], ['out', `${branch?.name} cấp hàng`], ['all', 'Tất cả'],
+          {([['todo', isMobile ? 'Cần xử lý' : 'Cần tôi xử lý'], ['in', isMobile ? 'Xin hàng' : `${branch?.name} xin hàng`], ['out', isMobile ? 'Cấp hàng' : `${branch?.name} cấp hàng`], ['all', 'Tất cả'],
              ...(canBuy ? [['buy', 'Cần mua']] as const : [])] as const).map(([k, l]) => (
             <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{l}{k === 'todo' && groups.todo.length > 0 && <em>{groups.todo.length}</em>}</button>
           ))}
         </div>
         {tab === 'buy' ? <BuyList branchId={branchId} branchName={branch?.name ?? ''} onOpen={setOpenId} /> : list.loading ? <Loading /> : list.error ? <div className="notice danger">{list.error}</div> : rows.length === 0 ? <Empty>Không có phiếu điều chuyển.</Empty> : (
-          <><div className="table-wrap cards-sm"><table className="data">
+          <><ListSm rows={pg.shown.map(t => {
+            const c = costs.canPrice ? costs.transfer(t) : null;
+            return { key: t.id, onClick: () => setOpenId(t.id), title: <>{t.from_branch_name} → <b>{t.to_branch_name}</b></>,
+              sub: <>{t.code} · {t.lines.length} vật tư{tab !== 'todo' && transferNeedsMe(t, app) && <> <Badge tone="danger">Cần bạn xử lý</Badge></>}{t.has_shortage && <> <Badge tone="danger">Nhận thiếu</Badge></>}{t.awaiting_stock && <> <Badge tone="warning">Chờ hàng về</Badge></>}</>,
+              right: <Badge tone={TRANSFER_STATUS[t.status].tone}>{TRANSFER_STATUS[t.status].label.split(' · ').pop()!.replace(/^c/, 'C')}</Badge>, rightSub: c && c.total > 0 ? fmtMoney(c.total) : undefined };
+          })}><div className="table-wrap cards-sm"><table className="data">
             <thead><tr><th>Mã phiếu</th><th>Bên chuyển (A)</th><th>Bên nhận (B)</th><th>Vật tư</th>{costs.canPrice && <th className="num">Giá trị</th>}<th>Trạng thái</th><th>Ngày tạo</th><th>Người tạo</th></tr></thead>
             <tbody>{pg.shown.map(t => (
               <tr key={t.id} className="clickable" onClick={() => setOpenId(t.id)}>
@@ -79,7 +86,7 @@ export default function TransfersPage() {
                 <td className="small nowrap">{fmtDateTime(t.requested_at)}</td><td className="small">{t.requested_by_name}</td>
               </tr>
             ))}</tbody>
-          </table></div>{pg.pager}</>
+          </table></div></ListSm>{pg.pager}</>
         )}
       </section>
       {creating && <CreateModal onClose={() => { handoff.transferDraft = undefined; setCreating(false); }} onCreated={id => { setCreating(false); setOpenId(id); setTab('in'); }} />}
@@ -129,7 +136,9 @@ function BuyList({ branchId, branchName, onOpen }: { branchId: number; branchNam
     </div>
     {open.loading ? <Loading /> : open.error ? <div className="notice danger">{open.error}</div> : !shown.length
       ? <Empty>{rows.length ? `${branchName} đủ hàng cho tất cả phiếu đang chờ.` : `Không có phiếu nào đang xin hàng từ ${branchName}.`}</Empty> : (
-      <><div className="table-wrap cards-sm"><table className="data fixed-cols">
+      <><ListSm head={['Vật tư', 'Cần mua']} rows={pg.shown.map(r => ({ key: r.item_id, title: r.name, sub: `Xin ${U(r.total, r.item_id, r.unit)} · còn ${U(r.usable, r.item_id, r.unit)}`,
+        right: r.need > 0 ? <span className="text-danger">{U(r.need, r.item_id, r.unit)}</span> : <span className="muted">Đủ</span>,
+        more: [...[...r.by].map(([b, q]) => [b, U(q, r.item_id, r.unit)] as const), ['Phiếu', <>{r.docs.map(d => <button key={d.id} className="link-btn mono" style={{ marginLeft: 8, minHeight: 32 }} onClick={() => onOpen(d.id)}>{d.code}</button>)}</>]] }))}><div className="table-wrap cards-sm"><table className="data fixed-cols">
         <thead><tr><th>Vật tư</th><th style={{ width: '30%' }}>Các chi nhánh xin</th><th className="num" style={{ width: 110 }}>Tổng xin</th>
           <th className="num" style={{ width: 120 }}>{branchName} còn</th><th className="num" style={{ width: 120 }}>Cần mua</th><th style={{ width: 150 }}>Phiếu</th></tr></thead>
         <tbody>{pg.shown.map(r => (
@@ -141,7 +150,7 @@ function BuyList({ branchId, branchName, onOpen }: { branchId: number; branchNam
             <td className="num">{r.need > 0 ? <b className="text-danger">{U(r.need, r.item_id, r.unit)}</b> : <span className="muted">Đủ</span>}</td>
             <td className="small">{r.docs.map(d => <button key={d.id} className="link-btn mono" style={{ marginRight: 6 }} onClick={() => onOpen(d.id)}>{d.code}</button>)}</td>
           </tr>))}</tbody>
-      </table></div>{pg.pager}</>
+      </table></div></ListSm>{pg.pager}</>
     )}
     <p className="muted small">Sau khi hàng NCC về: ghi <b>Nhập kho</b> cho {branchName}, rồi mở từng phiếu để <b>Duyệt → Gửi hàng</b>. Nhãn “Chờ hàng về” trên phiếu tự mất khi đủ hàng.</p>
   </>);
@@ -480,7 +489,8 @@ function ReceiveModal({ t, busy, onClose, onConfirm }: { t: Transfer; busy: bool
       </button>
     </>}>
       <p className="small muted" style={{ marginTop: 0 }}>Kiểm đếm hàng thực tế. Đủ thì giữ nguyên số; thiếu thì sửa <b>Thực nhận</b>. Kho {t.to_branch_name} chỉ được cộng đúng số thực nhận, phần thiếu được ghi lại để BGĐ xử lý.</p>
-      <div className="table-wrap cards-sm"><table className="data">
+      <ListSm head={['Vật tư', 'Thực nhận']} rows={rows.map(({ l, s, bad, short }) => ({ key: l.id, title: l.item_name, sub: <>Đã gửi {U(s, l.item_id, l.unit)}{short > 0 && <b className="text-danger"> · thiếu {U(short, l.item_id, l.unit)}</b>}</>,
+        action: <ItemQtyInput itemId={l.item_id} unit={l.unit} value={got[l.id]} max={s} onChange={v => setGot(g => ({ ...g, [l.id]: v }))} bad={bad} showUnit /> }))}><div className="table-wrap cards-sm"><table className="data">
         <thead><tr><th>Vật tư</th><th className="num" style={{ width: 120 }}>Đã gửi</th><th className="num" style={{ width: 150 }}>Thực nhận</th><th style={{ width: 100 }}>Đơn vị</th><th className="num" style={{ width: 100 }}>Thiếu</th></tr></thead>
         <tbody>{rows.map(({ l, s, bad, short }) => (
           <tr key={l.id}>
@@ -491,7 +501,7 @@ function ReceiveModal({ t, busy, onClose, onConfirm }: { t: Transfer; busy: bool
             <td className="num">{short > 0 ? <b className="text-danger">{U(short, l.item_id, l.unit)}</b> : <span className="muted">0</span>}</td>
           </tr>
         ))}</tbody>
-      </table></div>
+      </table></div></ListSm>
       <div style={{ marginTop: 12 }}>
         <Field label={shortRows.length ? 'Lý do thiếu / tình trạng (bắt buộc)' : 'Ghi chú (không bắt buộc)'}>
           <input className="input" value={note} onChange={e => setNote(e.target.value)} placeholder={shortRows.length ? 'VD: thiếu 1 hộp, bên gửi đóng nhầm / rơi vỡ khi vận chuyển' : ''} />
@@ -583,7 +593,18 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
       ))}</div>
       {bad && <div className="notice danger">{s === 'rejected' ? 'Bị từ chối' : 'Đã hủy'} bởi {t.closed_by_name} lúc {fmtDateTime(t.closed_at)}{t.reject_reason ? `: ${t.reject_reason}` : ''}</div>}
       {t.receive_note && <div className={`notice${t.has_shortage ? ' danger' : ''}`}>Ghi chú khi nhận: {t.receive_note}</div>}
-      <div className="table-wrap cards-sm"><table className="data">
+      <ListSm rows={t.lines.map(l => {
+        const editing = s === 'pending' && has('inv_transfer_approve') && mine(t.from_branch_id);
+        const shown = s === 'received' ? l.qty_received ?? l.qty_approved : l.qty_approved ?? l.qty_requested;
+        const lack = s === 'received' && l.qty_received != null ? Number(l.qty_approved ?? 0) - Number(l.qty_received) : 0;
+        const c = cost?.byLine.get(l.id);
+        const cut = l.qty_approved != null && Number(l.qty_approved) !== Number(l.qty_requested);
+        return { key: l.id, title: l.item_name,
+          sub: editing ? `Yêu cầu ${U(l.qty_requested, l.item_id, l.unit)}` : cut || lack > 0 ? <>{cut && `Yêu cầu ${U(l.qty_requested, l.item_id, l.unit)}`}{lack > 0 && <b className="text-danger"> Thiếu {U(lack, l.item_id, l.unit)}</b>}</> : undefined,
+          right: editing ? undefined : U(shown, l.item_id, l.unit), rightSub: c?.amount != null ? fmtMoney(c.amount) : undefined,
+          more: l.lots.some(x => x.lot_no || x.expiry_date) ? l.lots.map((x, i) => [x.lot_no ? `Lô ${x.lot_no}` : `Lô ${i + 1}`, `${U(x.qty, l.item_id, l.unit)}${x.expiry_date ? ` · HSD ${fmtDate(x.expiry_date)}` : ''}`] as const) : undefined,
+          action: editing && <ItemQtyInput itemId={l.item_id} unit={l.unit} value={approveQty[l.id]} onChange={v => setApproveQty(q => ({ ...q, [l.id]: v }))} showUnit /> };
+      })}><div className="table-wrap cards-sm"><table className="data">
         <thead><tr><th>Vật tư</th><th className="num">{t.kind === 'push' ? 'Cấp' : 'Yêu cầu'}</th><th className="num">Duyệt cấp</th><th>Lô đã gửi</th>{s === 'received' && <th className="num">Thực nhận</th>}{cost && <th className="num">Thành tiền</th>}</tr></thead>
         <tbody>{t.lines.map(l => (
           <tr key={l.id}>
@@ -599,7 +620,7 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
             {cost && <td className="num"><CostCell c={cost.byLine.get(l.id)} /></td>}
           </tr>
         ))}</tbody>
-      </table></div>
+      </table></div></ListSm>
       {cost && <div style={{ textAlign: 'right', marginTop: 10 }}>
         <CostTotal c={cost} label={s === 'shipped' || s === 'received' ? 'Tổng giá trị đã gửi' : 'Tổng giá trị'} />
         {cost.short && <div>Giá trị thực nhận: <b>{fmtMoney(cost.received)}</b> <span className="text-danger">(thiếu {fmtMoney(cost.total - (cost.received ?? 0))})</span></div>}

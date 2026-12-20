@@ -3,6 +3,7 @@ import { Plus, Trash2, Save, Pencil, Clock, X, ChevronLeft, ChevronRight, Printe
 import { esc, printPage } from '../lib/print';
 import { useApp } from '../lib/app-context';
 import { Badge, Empty, Field, ItemPicker, Loading, Modal, MoneyInput, PageHeader, QtyInput, ReasonModal, UnitCell, UnitInput, readDraft, useAction, useFormDraft, usePrices, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
+import { ListSm } from '../components/mobile-list';
 import { addDays, fmtDate, fmtDateTime, fmtMoney, fmtQty, fmtUnits, hasPack } from '../lib/format';
 import type { Item, ItemPrice, ReceiptDoc } from '../lib/types';
 
@@ -294,20 +295,15 @@ function ReceiptHistory({ docs, from, to, setFrom, setTo }: {
   const items = (d: ReceiptDoc) => <>{d.preview}{Number(d.line_count) > 3 && <span className="muted"> … và {Number(d.line_count) - 3} vật tư khác</span>}</>;
   const actions = (d: ReceiptDoc) => canEdit && <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }} onClick={e => e.stopPropagation()}>
     <button className="btn btn-sm" onClick={() => open(d.id, 'edit')}><Pencil size={13} /> Sửa</button>
-    <button className="btn btn-sm btn-danger" onClick={() => open(d.id, 'delete')} aria-label="Xóa phiếu"><Trash2 size={13} />{!isMobile && ' Xóa'}</button></span>;
+    <button className="btn btn-sm btn-danger" onClick={() => open(d.id, 'delete')} aria-label="Xóa phiếu"><Trash2 size={13} /> Xóa</button></span>;
   return (
     <section className="panel">
       <div className="panel-head"><h2>Lịch sử nhập kho</h2>
         <div className="row date-range"><input className="input sm" type="date" value={from} onChange={e => setFrom(e.target.value)} /> → <input className="input sm" type="date" value={to} onChange={e => setTo(e.target.value)} /></div>
       </div>
       {docs.loading ? <Loading /> : docs.error ? <div className="notice danger">{docs.error}</div> : !docs.data?.length ? <Empty>Chưa có phiếu nhập.</Empty> : isMobile ? (
-        <>{pg.shown.map(d => (
-          <div key={d.id} className="wiz-card clickable" onClick={() => open(d.id, 'view')}>
-            <div className="wiz-card-head"><div><b>{fmtDate(d.receipt_date)}</b> <span className="item-code">#{d.id} · {d.line_count} vật tư</span>{d.total_amount ? <b className="small"> · {fmtMoney(d.total_amount)}</b> : null}
-              <div className="small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{items(d)}</div>
-              <div className="small muted">{d.created_by_name} · {fmtDateTime(d.created_at)}</div></div>
-              {actions(d)}</div>
-          </div>))}{pg.pager}</>
+        <><ListSm rows={pg.shown.map(d => ({ key: d.id, onClick: () => open(d.id, 'view'), title: <>{fmtDate(d.receipt_date)}{d.supplier ? ` · ${d.supplier}` : ''}</>,
+          sub: <span className="one-line">{d.preview}</span>, right: d.total_amount ? fmtMoney(d.total_amount) : `${d.line_count} vật tư`, rightSub: d.total_amount ? `${d.line_count} vật tư` : undefined }))} />{pg.pager}</>
       ) : (
         <><div className="table-wrap"><table className="data">
           <thead><tr><th style={{ width: 110 }}>Ngày</th><th style={{ width: 170 }}>Nguồn</th><th>Vật tư</th><th className="num" style={{ width: 90 }}>Số vật tư</th><th className="num" style={{ width: 130 }}>Tổng tiền</th><th style={{ width: 190 }}>Người nhập</th><th style={{ width: 150 }} /></tr></thead>
@@ -380,7 +376,8 @@ function ReceiptOpen({ id, mode, setMode, canEdit, onClose }: { id: number; mode
       </div>
       {doc.note && <p className="small" style={{ marginTop: 0 }}>Ghi chú: {doc.note}</p>}
       {doc.updated_at && <p className="small" style={{ marginTop: 0, color: 'var(--td-warning)' }}>Đã sửa bởi {doc.updated_by_name} lúc {fmtDateTime(doc.updated_at)}</p>}
-      <div className="table-wrap cards-sm"><table className="data">
+      <ListSm rows={[...lines.map(ln => ({ key: ln.id, title: ln.item_name, sub: [ln.unit_price != null && `${fmtMoney(ln.unit_price)}/${ln.input_unit}`, ln.lot_no && `lô ${ln.lot_no}`, ln.expiry_date && `HSD ${fmtDate(ln.expiry_date)}`].filter(Boolean).join(' · ') || undefined,
+        right: U(ln.qty, ln.item_id, ln.unit), rightSub: ln.amount != null ? fmtMoney(ln.amount) : undefined })), ...(total > 0 ? [{ key: 'total', on: true, title: <b>Tổng tiền phiếu</b>, right: fmtMoney(total) }] : [])]}><div className="table-wrap cards-sm"><table className="data">
         <thead><tr><th>Vật tư</th><th className="num">SL nhập</th><th className="num">Đơn giá</th><th className="num">Thành tiền</th>{hasLot && <th>Lô</th>}<th>Hạn dùng</th></tr></thead>
         <tbody>{lines.map(ln => (
           <tr key={ln.id}>
@@ -391,7 +388,7 @@ function ReceiptOpen({ id, mode, setMode, canEdit, onClose }: { id: number; mode
             {hasLot && <td className="mono small">{ln.lot_no || '—'}</td>}<td className="small">{fmtDate(ln.expiry_date)}</td>
           </tr>))}</tbody>
         {total > 0 && <tfoot><tr><td colSpan={3} className="num"><b>Tổng tiền phiếu</b></td><td className="num"><b>{fmtMoney(total)}</b></td><td colSpan={hasLot ? 2 : 1} /></tr></tfoot>}
-      </table></div>
+      </table></div></ListSm>
     </Modal>
   );
 }

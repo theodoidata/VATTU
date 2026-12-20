@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { AlertTriangle, CalendarClock, ArrowRightLeft, PackageMinus, ArrowRight } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, Empty, ExpiryBadge, Kpi, Loading, PageHeader, StockBadge, useRpc } from '../components/ui';
+import { ListSm } from '../components/mobile-list';
 import { TRANSFER_STATUS, daysBetween, fmtDateTime, fmtUnits, stockLevel } from '../lib/format';
 import type { StockRow, Transfer, UsageDoc } from '../lib/types';
 import { handoff } from '../lib/handoff';
@@ -57,14 +58,14 @@ export default function Dashboard() {
             )}
           </div>
           {stock.loading ? <Loading /> : stock.error ? <div className="notice danger">{stock.error}</div> : s.short.length === 0 ? <Empty>Tất cả vật tư đều trên mức tối thiểu 👍</Empty> : (
-            <div className="table-wrap cards-sm"><table className="data">
+            <ListSm head={['Vật tư', 'Còn dùng được']} rows={s.short.slice(0, 12).map(r => ({ key: r.id, title: r.name, sub: `Tối thiểu ${fmtUnits(r.min_qty, r)}`, right: <span className={Number(r.usable_qty) > 0 ? '' : 'text-danger'}>{Number(r.usable_qty) > 0 ? fmtUnits(r.usable_qty, r) : 'Hết hàng'}</span> }))}><div className="table-wrap cards-sm"><table className="data">
               <thead><tr><th>Vật tư</th><th className="num">Còn dùng được</th><th className="num">Tối thiểu</th><th>Trạng thái</th></tr></thead>
               <tbody>{s.short.slice(0, 12).map(r => (
                 <tr key={r.id}><td><div className="item-name">{r.name}</div><div className="item-code">{r.code} · {r.group_name}</div></td>
                   <td className="num">{fmtUnits(r.usable_qty, r)}</td><td className="num">{fmtUnits(r.min_qty, r)}</td>
                   <td><StockBadge usable={r.usable_qty} min={r.min_qty} /></td></tr>
               ))}</tbody>
-            </table></div>
+            </table></div></ListSm>
           )}
           {s.short.length > 12 && <p className="muted small">… và {s.short.length - 12} vật tư khác. <a href="#ton-kho" onClick={() => { handoff.stockFilter = 'below'; }}>Xem tất cả</a></p>}
         </section>
@@ -86,13 +87,13 @@ export default function Dashboard() {
           <section className="panel">
             <div className="panel-head"><h2>Sắp hết hạn / đã hết hạn</h2></div>
             {stock.loading ? <Loading /> : s.lots.length === 0 ? <Empty>Không có lô nào hết hạn trong 90 ngày tới.</Empty> : (
-              <div className="table-wrap cards-sm"><table className="data">
+              <ListSm rows={s.lots.slice(0, 10).map(l => ({ key: l.id, title: l.item.name, sub: <><ExpiryBadge date={l.expiry_date} />{l.lot_no && ` lô ${l.lot_no}`}</>, right: fmtUnits(l.qty, l.item) }))}><div className="table-wrap cards-sm"><table className="data">
                 <thead><tr><th>Vật tư</th><th>Lô</th><th className="num">SL</th><th>Hạn dùng</th></tr></thead>
                 <tbody>{s.lots.slice(0, 10).map(l => (
                   <tr key={l.id}><td className="item-name">{l.item.name}</td><td className="mono">{l.lot_no || '—'}</td>
                     <td className="num">{fmtUnits(l.qty, l.item)}</td><td><ExpiryBadge date={l.expiry_date} /></td></tr>
                 ))}</tbody>
-              </table></div>
+              </table></div></ListSm>
             )}
           </section>
         </div>

@@ -256,7 +256,7 @@ function Shell({ backend, onSignOut, demo }: { backend: Backend; onSignOut: () =
   const tabPages = mobilePages.length <= 5 ? mobilePages : mobilePages.slice(0, 4);
   const morePages = mobilePages.length <= 5 ? [] : mobilePages.slice(4);
   const current = (isMobile && !isBGD && page === 'tong-quan' ? mobilePages[0] : visible.find(p => p.key === page)) ?? (isMobile ? mobilePages[0] : visible[0]);
-  const canFab = isMobile && ctx.has('inv_transfer_request') && ctx.canAct(branchId);
+  const canFab = isMobile && ['tong-quan', 'dieu-chuyen'].includes(current?.key ?? '') && ctx.has('inv_transfer_request') && ctx.canAct(branchId);
   const me = session.profile;
 
   return (

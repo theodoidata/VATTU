@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowRightLeft, Check, Download, Package, Pencil, X } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Chips, Empty, ExpiryBadge, Field, FilterBlock, FilterPanel, GroupList, Loading, Modal, PageHeader, QtyInput, StockBadge, UnitInput, UNIT_OPTIONS, useAction, useRpc, usePaged, useIsMobile } from '../components/ui';
+import { ListSm } from '../components/mobile-list';
 import { EXPIRY_LEVEL, STOCK_LEVEL, fmtDate, fmtQty, fmtUnits, hasPack, norm, rowAlerts } from '../lib/format';
 import type { Lot, StockRow } from '../lib/types';
 import { handoff } from '../lib/handoff';
@@ -120,17 +121,16 @@ export default function StockPage() {
 
         <section className="panel">
           <div className="toolbar">
-            <input className="input" placeholder="Tìm theo mã, tên vật tư (gõ không dấu được)…" value={q} onChange={e => setQ(e.target.value)} />
+            <input className="input" placeholder={isMobile ? 'Tìm tên hoặc mã…' : 'Tìm theo mã, tên vật tư (gõ không dấu được)…'} value={q} onChange={e => setQ(e.target.value)} />
             <span className="muted small">{rows.length} vật tư</span>
           </div>
-          {loading ? <Loading /> : error ? <div className="notice danger">{error}</div> : rows.length > 0 && isMobile && searching ? (
-            <><div className="quick-list">{pg.shown.map(r => (
-              <button key={r.id} onClick={() => setDetail(r)}>
-                <span className="ql-name">{r.name}</span>
-                <b className={Number(r.qty) > 0 ? '' : 'muted'}>{fmtUnits(r.qty, r)}</b>
-              </button>))}</div>{pg.pager}</>
-          ) : rows.length === 0 ? <Empty>{showAll || searching ? 'Không tìm thấy vật tư phù hợp.' : isMobile ? 'Chi nhánh chưa có vật tư nào đang tồn. Gõ tên vào ô tìm để tra trong toàn bộ danh mục.' : 'Không có vật tư phù hợp. Vật tư chưa có tồn đang được ẩn, tick “Hiện cả vật tư không có tồn” để xem.'}</Empty> : (
-            <><div className="table-wrap cards-sm"><table className="data fixed-cols">
+          {loading ? <Loading /> : error ? <div className="notice danger">{error}</div> : rows.length === 0 ? <Empty>{showAll || searching ? 'Không tìm thấy vật tư phù hợp.' : isMobile ? 'Chi nhánh chưa có vật tư nào đang tồn. Gõ tên vào ô tìm để tra trong toàn bộ danh mục.' : 'Không có vật tư phù hợp. Vật tư chưa có tồn đang được ẩn, tick “Hiện cả vật tư không có tồn” để xem.'}</Empty> : (
+            <><ListSm head={['Vật tư', 'Còn dùng được']} rows={pg.shown.map(r => {
+              const a = rowAlerts(r, today);
+              const warn = [['out', 'below', 'low'].includes(a.level) && <StockBadge key="s" usable={r.usable_qty} min={r.min_qty} />, ['expired', 'd30', 'd90'].includes(a.exp) && <ExpiryBadge key="e" date={r.nearest_expiry} />].filter(Boolean);
+              const extra = Number(r.qty) !== Number(r.usable_qty) && <>Tổng tồn {fmtUnits(r.qty, r)}</>;
+              return { key: r.id, title: r.name, sub: warn.length || extra ? <>{warn} {extra}</> : undefined, right: Number(r.usable_qty) > 0 ? fmtUnits(r.usable_qty, r) : <span className="muted">{fmtUnits(0, r)}</span>, onClick: () => setDetail(r) };
+            })}><div className="table-wrap cards-sm"><table className="data fixed-cols">
               <thead><tr><th style={{ width: 84 }}>Mã</th><th>Tên vật tư</th><th className="hide-sm" style={{ width: 130 }}>Nhóm</th><th className="num" style={{ width: 100 }}>Tồn</th><th className="num" style={{ width: 104 }}>Còn dùng được</th><th className="num" style={{ width: 96 }}>Tối thiểu</th><th style={{ width: 104 }}>Trạng thái</th><th style={{ width: 112 }}>Hạn gần nhất</th></tr></thead>
               <tbody>{pg.shown.map(r => (
                 <tr key={r.id} className="clickable" onClick={() => setDetail(r)}>
@@ -147,15 +147,15 @@ export default function StockPage() {
                   <td><ExpiryBadge date={r.nearest_expiry} /></td>
                 </tr>
               ))}</tbody>
-            </table></div>{pg.pager}</>
+            </table></div></ListSm>{pg.pager}</>
           )}
-          <p className="muted small">
+          <p className="muted small hide-mobile">
             Mức cảnh báo: <b>Sắp hết</b> khi còn dưới 1,5 lần tối thiểu · <b>Dưới tối thiểu</b> · <b>Hết hàng</b>.
             Hạn dùng: {EXPIRY_LEVEL.d90.label} (vàng), {EXPIRY_LEVEL.d30.label} (đỏ), đã hết hạn (đen, chỉ được ghi “Hủy hết hạn”). Dấu * = tối thiểu đặt riêng cho chi nhánh.
           </p>
         </section>
       </div>
-      {detail && <ItemDetail row={detail} onClose={() => setDetail(null)} />}
+      {detail && <ItemDetail row={detail} onClose={() => setDetail(null)} onEditMin={isMobile && canMin ? () => { setEditMin(detail); setDetail(null); } : undefined} />}
       {editMin && <MinModal row={editMin} branchId={branchId} onClose={() => setEditMin(null)} />}
     </>
   );
@@ -164,7 +164,7 @@ export default function StockPage() {
 type BranchStock = { branch_id: number; branch_code: string; branch_name: string; qty: number; usable: number; min: number; nearest_expiry: string | null };
 
 /** Chi tiết 1 vật tư: lô tại chi nhánh đang xem + tồn ở mọi chi nhánh → xin điều chuyển nhanh */
-function ItemDetail({ row, onClose }: { row: StockRow; onClose: () => void }) {
+function ItemDetail({ row, onClose, onEditMin }: { row: StockRow; onClose: () => void; onEditMin?: () => void }) {
   const { branchId, branches, has, canAct, go } = useApp();
   const here = branches.find(b => b.id === branchId);
   const all = useRpc<BranchStock[]>('get_item_branches', { item_id: row.id });
@@ -216,20 +216,25 @@ function ItemDetail({ row, onClose }: { row: StockRow; onClose: () => void }) {
           {hasPack(row) ? <div className="small muted">1 {row.purchase_unit} = {fmtQty(row.purchase_factor)} {unit}</div>
             : canEdit && <div><button className="btn btn-ghost btn-sm" style={{ paddingLeft: 0 }} onClick={() => setConvert(true)} title="Bóc hộp ra dùng lẻ: tồn sẽ tính theo đơn vị nhỏ"><Package size={13} /> Tách đơn vị lẻ</button></div>}</div>
         <div><small>Tồn tại {here?.name}</small><b>{F(row.qty)}</b> <span className="muted small">dùng được {F(row.usable_qty)}{hasPack(row) && ` · = ${fmtQty(row.qty)} ${unit}`}</span></div>
-        <div><small>Tối thiểu</small><b>{F(row.min_qty)}</b> <StockBadge usable={row.usable_qty} min={row.min_qty} /></div>
+        <div><small>Tối thiểu</small><b>{F(row.min_qty)}</b> <StockBadge usable={row.usable_qty} min={row.min_qty} />{onEditMin && <button className="btn btn-ghost btn-sm icon-only" aria-label="Sửa tồn tối thiểu" onClick={onEditMin}><Pencil size={14} /></button>}</div>
       </div>
 
       {row.lots.length > 0 && <>
         <h3 className="sec">Lô tại {here?.name}</h3>
-        <div className="table-wrap cards-sm"><table className="data">
+        <ListSm rows={row.lots.map(l => ({ key: l.id, title: l.lot_no ? `Lô ${l.lot_no}` : 'Không số lô', sub: l.expiry_date ? <ExpiryBadge date={l.expiry_date} /> : undefined, right: F(l.qty) }))}><div className="table-wrap cards-sm"><table className="data">
           <thead><tr><th>Số lô</th><th>Hạn dùng</th><th className="num">Số lượng</th><th>Tình trạng</th></tr></thead>
           <tbody>{row.lots.map(l => <tr key={l.id}><td className="mono">{l.lot_no || '(không số lô)'}</td><td>{fmtDate(l.expiry_date)}</td><td className="num">{F(l.qty)}</td><td><ExpiryBadge date={l.expiry_date} /></td></tr>)}</tbody>
-        </table></div>
+        </table></div></ListSm>
       </>}
 
       <h3 className="sec">Tồn ở các chi nhánh</h3>
       {all.loading ? <Loading /> : all.error ? <div className="notice danger">{all.error}</div> : (
-        <div className="table-wrap cards-sm"><table className="data">
+        <ListSm head={['Chi nhánh có hàng', 'Còn dùng được']} rows={(all.data ?? []).filter(b => b.branch_id === branchId || Number(b.qty) > 0).map(b => {
+          const isHere = b.branch_id === branchId;
+          return { key: b.branch_id, on: isHere, title: <>{b.branch_name}{isHere && <span className="muted small"> (đang xem)</span>}</>, right: F(b.usable),
+            sub: !isHere && spare(b) > 0 && spare(b) !== Number(b.usable) ? `Có thể cấp ${F(spare(b))}` : undefined,
+            action: canRequest && !isHere && Number(b.usable) > 0 && <button className="btn btn-sm" onClick={() => request(b.branch_id)}>Xin</button> };
+        })}><div className="table-wrap cards-sm"><table className="data">
           <thead><tr><th>Chi nhánh</th><th className="num">Tồn</th><th className="num">Còn dùng được</th><th className="num">Tối thiểu</th><th className="num" title="Còn dùng được trừ tối thiểu">Có thể cấp</th><th>Hạn gần nhất</th>{canRequest && <th />}</tr></thead>
           <tbody>{(all.data ?? []).map(b => {
             const isHere = b.branch_id === branchId;
@@ -246,7 +251,7 @@ function ItemDetail({ row, onClose }: { row: StockRow; onClose: () => void }) {
               </tr>
             );
           })}</tbody>
-        </table></div>
+        </table></div></ListSm>
       )}
       <p className="muted small">“Có thể cấp” = còn dùng được trừ mức tối thiểu của chi nhánh đó, để chi nhánh cấp không bị thiếu. Số lượng xin mặc định {F(need)} (đủ lên 1,5 lần tối thiểu), sửa được ở bước sau.</p>
       {convert && <ConvertModal row={{ ...row, name, unit }} onClose={() => setConvert(false)} onDone={onClose} />}

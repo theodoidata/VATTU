@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, Banknote, Download, FolderPen, FolderPlus, Save, Trash2 } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, Chips, Empty, Field, FilterBlock, FilterPanel, GroupList, Loading, Modal, MoneyInput, PageHeader, useAction, useIsMobile, usePrices, useRpc, usePaged } from '../components/ui';
+import { ListSm } from '../components/mobile-list';
 import { fmtDate, fmtMoney, fmtQty, fmtUnits, hasPack, norm } from '../lib/format';
 import type { Item, ItemPrice, PriceHistoryRow } from '../lib/types';
 import { exportExcel, sheet } from '../lib/excel';
@@ -67,10 +68,10 @@ export default function CatalogPage() {
   return (
     <>
       <PageHeader title="Danh mục vật tư" description="Tên – đơn vị tính – nhóm – quản lý số lô/hạn dùng – tồn tối thiểu (mặc định và riêng từng chi nhánh)."
-        actions={<>{has('inv_report_export') && <button className="btn" onClick={doExport}><Download size={16} /> Xuất Excel</button>}
-          {has('inv_group_manage') && <button className="btn" onClick={() => setAddGroup(true)}><FolderPlus size={16} /> Thêm nhóm</button>}
-          {has('inv_group_manage') && <button className="btn" onClick={() => setGroupsOpen(true)}><FolderPen size={16} /> Sửa tên nhóm</button>}
-          {canPriceEdit && !priceMode && <button className="btn" onClick={() => setPriceMode(true)}><Banknote size={16} /> Nhập giá vốn</button>}
+        actions={<>{has('inv_report_export') && <button className="btn" onClick={doExport}><Download size={16} /> {isMobile ? 'Excel' : 'Xuất Excel'}</button>}
+          {has('inv_group_manage') && <button className="btn" onClick={() => setAddGroup(true)}><FolderPlus size={16} /> {isMobile ? 'Nhóm' : 'Thêm nhóm'}</button>}
+          {has('inv_group_manage') && <button className="btn" onClick={() => setGroupsOpen(true)}><FolderPen size={16} /> {isMobile ? 'Sửa nhóm' : 'Sửa tên nhóm'}</button>}
+          {canPriceEdit && !priceMode && <button className="btn" onClick={() => setPriceMode(true)}><Banknote size={16} /> {isMobile ? 'Giá vốn' : 'Nhập giá vốn'}</button>}
           {canEdit && <button className="btn btn-primary" onClick={() => setEditing('new')}><Plus size={16} /> Thêm vật tư</button>}</>} />
       <div className="list-layout">
       <FilterPanel active={activeFilters} onClear={clear}>
@@ -82,17 +83,26 @@ export default function CatalogPage() {
       </FilterPanel>
       <section className="panel">
         <div className="toolbar">
-          <input className="input" placeholder="Tìm theo mã, tên vật tư (gõ không dấu được)…" value={q} onChange={e => setQ(e.target.value)} />
+          <input className="input" placeholder={isMobile ? 'Tìm tên hoặc mã…' : 'Tìm theo mã, tên vật tư (gõ không dấu được)…'} value={q} onChange={e => setQ(e.target.value)} />
           <span className="muted small">{rows.length} vật tư</span>
         </div>
         {priceMode && <div className="toolbar price-bar">
-          <span className="small"><b>Đang nhập giá vốn.</b> Gõ giá vào cột Giá vốn, Enter để xuống dòng dưới. Lọc hoặc sang trang không mất số đã gõ.</span>
+          <span className="small"><b>Đang nhập giá vốn</b><span className="hide-mobile">. Gõ giá vào cột Giá vốn, Enter để xuống dòng dưới. Lọc hoặc sang trang không mất số đã gõ.</span></span>
           <span className="spacer" />
           <button className="btn" onClick={cancelPrice}>Hủy</button>
           <button className="btn btn-primary" disabled={priceBusy || !priceChanges.length} onClick={() => void savePrices()}><Save size={16} /> Lưu giá{priceChanges.length ? ` (${priceChanges.length})` : ''}</button>
         </div>}
         {list.loading ? <Loading /> : list.error ? <div className="notice danger">{list.error}</div> : !rows.length ? <Empty>Chưa có vật tư.</Empty> : (
-          <><div className="table-wrap cards-sm"><table className="data fixed-cols" style={canPrice && !isMobile ? { minWidth: priceMode ? 760 : 980 } : undefined}>
+          <><ListSm head={['Vật tư', canPrice ? 'Giá vốn' : 'Đơn vị']} rows={pg.shown.map(i => {
+            const p = prices?.[i.id];
+            return { key: i.id, dim: !i.active, title: i.name, sub: priceMode ? undefined : <>{i.group_name}{!i.active && ' · Ngưng dùng'}</>, onClick: () => setEditing(i),
+              right: priceMode ? undefined : !canPrice ? i.unit : p ? fmtMoney(priceOf(i, p)!) : <span className="muted small" style={{ fontWeight: 400 }}>Chưa có giá</span>, rightSub: !priceMode && canPrice && p ? `/${priceUnitOf(i)}` : undefined,
+              action: priceMode && <div className="price-cell" style={{ width: 170 }} onKeyDown={e => {
+                  if (e.key !== 'Enter') return;
+                  const all = [...document.querySelectorAll<HTMLInputElement>('.price-cell input')];
+                  all[all.indexOf(e.target as HTMLInputElement) + 1]?.focus();
+                }}><MoneyInput value={draft[i.id] ?? curPrice(i)} onChange={v => setDraft(d => ({ ...d, [i.id]: v }))} unit={priceUnitOf(i)} /></div> };
+          })}><div className="table-wrap cards-sm"><table className="data fixed-cols" style={canPrice && !isMobile ? { minWidth: priceMode ? 760 : 980 } : undefined}>
             <thead><tr><th style={{ width: 84 }}>Mã</th><th>Tên vật tư</th><th style={{ width: 120 }}>Nhóm</th><th style={{ width: 64 }}>ĐV dùng</th><th style={{ width: 96 }}>ĐV nhập</th>{canPrice && <th className="num" style={{ width: priceMode ? 190 : 130 }}>Giá vốn</th>}{!priceMode && <><th style={{ width: 80 }}>Lô / HSD</th><th className="num" style={{ width: 96 }}>Tối thiểu mặc định</th><th style={{ width: 90 }}>Riêng chi nhánh</th></>}</tr></thead>
             <tbody>{pg.shown.map(i => (
               <tr key={i.id} className="clickable" onClick={() => setEditing(i)} style={i.active ? undefined : { opacity: .5 }}>
@@ -111,7 +121,7 @@ export default function CatalogPage() {
                 </>}
               </tr>
             ))}</tbody>
-          </table></div>{pg.pager}</>
+          </table></div></ListSm>{pg.pager}</>
         )}
       </section>
       </div>

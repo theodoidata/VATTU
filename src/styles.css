@@ -552,3 +552,53 @@ table.data.fixed-cols th { white-space: normal; line-height: 1.25; }
 /* Thanh nhập giá vốn hàng loạt trong Danh mục */
 .price-bar { position: sticky; top: 72px; z-index: 5; padding: 8px 12px; border: 1px solid var(--td-color-primary); border-radius: 10px; background: #eef6ff; }
 @media (max-width: 760px) { .cards-sm td.price-cell { grid-column: 1 / -1; } .price-cell .money-in { width: 100%; } .price-cell .money-in input { flex: 1; min-width: 0; } }
+
+/* Danh sách gọn trên điện thoại (components/mobile-list.tsx): mỗi vật tư / phiếu 1 dòng */
+.mlist { margin: 0 -10px; border-top: 1px solid var(--td-border-subtle); }
+.modal .mlist { margin: 0; }
+.mlist-head { display: flex; justify-content: space-between; gap: 10px; padding: 5px 10px; font-size: 11px; color: var(--td-text-muted); background: #f6f8fa; }
+.mrow { border-bottom: 1px solid var(--td-border-subtle); }
+.mrow:last-child { border-bottom: 0; }
+.mrow.on { background: var(--td-color-selected); }
+.mrow-line { display: flex; align-items: center; }
+.mrow-main { flex: 1 1 0; min-width: 0; min-height: 46px; height: auto; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 0; background: transparent; text-align: left; font: inherit; color: var(--td-text); }
+.mrow-l { flex: 1 1 0; min-width: 0; display: grid; gap: 1px; }
+.mrow-t { font-size: 14px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.mrow-s { font-size: 12px; font-weight: 400; line-height: 1.35; color: var(--td-text-muted); overflow-wrap: anywhere; }
+.mrow-s .badge { font-size: 10.5px; padding: 0 6px; }
+.mrow-r { flex: none; max-width: 48%; display: grid; justify-items: end; text-align: right; gap: 1px; font-size: 14px; }
+.mrow-act { flex: none; display: flex; align-items: center; gap: 6px; padding-right: 10px; }
+.mrow-act .btn { min-height: 38px; }
+.mrow-act .btn.icon-only { min-width: 40px; }
+.mrow-act .input { height: 40px; }
+.mrow-chev { flex: none; color: var(--td-text-muted); transition: transform .15s; }
+.mrow-chev.up { transform: rotate(180deg); }
+.mrow-more { margin: 0 10px 8px; padding: 6px 10px; border-radius: 8px; background: #f6f8fa; font-size: 13px; }
+.mrow-more > div { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; }
+.mrow-more dt { flex: none; color: var(--td-text-muted); }
+.mrow-more dd { margin: 0; min-width: 0; text-align: right; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .main > .panel, .list-layout > .panel { padding: 10px; }
+  .toolbar { gap: 8px; margin-bottom: 8px; }
+}
+.one-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+@media (max-width: 760px) {
+  .pager { flex-wrap: nowrap; gap: 6px; }
+  .pager .select.sm { min-width: 56px; }
+  .pager .spacer { min-width: 0; }
+  .tabs { gap: 0; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs button { padding: 0 9px; height: 38px; font-size: 13.5px; }
+  .filters { padding: 6px 10px; }
+}
+@media (max-width: 760px) {
+  .toolbar > .select.sm { flex: 1 1 0; min-width: 0; font-size: 13px !important; padding: 0 4px 0 8px; text-overflow: ellipsis; }
+  .price-bar { flex-wrap: nowrap; padding: 6px 10px; top: 60px; }
+}
+@media (max-width: 760px) {
+  /* Nhiều nút thì xuống hàng, không tràn ra ngoài khung */
+  .modal-foot { flex-wrap: wrap !important; overflow: visible; }
+  .empty { padding: 18px 12px; }
+  .cards-sm td > .input, .cards-sm td > .select { width: 100% !important; min-width: 0; }
+}
+@media (max-width: 760px) { .modal-foot .btn { padding: 0 10px; font-size: 13px; } .modal-foot { gap: 6px; } }

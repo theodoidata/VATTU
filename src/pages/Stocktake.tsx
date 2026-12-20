@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Plus, ArrowLeft, Save, Send, CheckCheck, Undo2, Download, Trash2, ChevronLeft, ChevronRight, ListChecks } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, Empty, Field, ItemPicker, Loading, Modal, PageHeader, QtyInput, DeleteDocButton, UnitCell, useAction, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
+import { ListSm } from '../components/mobile-list';
 import { fmtDate, fmtDateTime, hasPack, norm } from '../lib/format';
 import type { Item, Stocktake } from '../lib/types';
 import { exportExcel, sheet } from '../lib/excel';
@@ -34,7 +35,8 @@ export default function StocktakePage() {
         actions={has('inv_stocktake_count') && canAct(branchId) && <button className="btn btn-primary" disabled={hasOpen} title={hasOpen ? 'Đang có phiếu chưa chốt' : ''} onClick={() => setCreating(true)}><Plus size={16} /> Tạo phiếu kiểm kê</button>} />
       <section className="panel">
         {list.loading ? <Loading /> : list.error ? <div className="notice danger">{list.error}</div> : !list.data?.length ? <Empty>Chưa có phiếu kiểm kê nào.</Empty> : (
-          <><div className="table-wrap cards-sm"><table className="data">
+          <><ListSm rows={pg.shown.map(s => ({ key: s.id, onClick: () => setOpenId(s.id), title: <>KK #{s.id} · {s.group_name ?? 'Toàn bộ vật tư'}</>, sub: `${fmtDate(s.created_at.slice(0, 10))} · đã đếm ${s.counted_count}/${s.line_count}`,
+            right: <Badge tone={ST[s.status].tone}>{ST[s.status].label}</Badge>, rightSub: s.diff_count ? <span className="text-warning">{s.diff_count} dòng lệch</span> : undefined }))}><div className="table-wrap cards-sm"><table className="data">
             <thead><tr><th>Phiếu</th><th>Phạm vi</th><th>Trạng thái</th><th className="num">Đã đếm</th><th className="num">Dòng lệch</th><th>Tạo bởi</th><th>Chốt bởi</th></tr></thead>
             <tbody>{pg.shown.map(s => (
               <tr key={s.id} className="clickable" onClick={() => setOpenId(s.id)}>
@@ -47,7 +49,7 @@ export default function StocktakePage() {
                 <td className="small">{s.approved_by_name ? <>{s.approved_by_name}<div className="item-code">{fmtDateTime(s.approved_at)}</div></> : '—'}</td>
               </tr>
             ))}</tbody>
-          </table></div>{pg.pager}</>
+          </table></div></ListSm>{pg.pager}</>
         )}
       </section>
       {creating && <Modal title="Tạo phiếu kiểm kê" size="narrow" onClose={() => setCreating(false)} footer={<>
@@ -127,6 +129,18 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
 
   if (st.loading && !s) return <Loading />;
   if (st.error || !s) return <div className="notice danger">{st.error}</div>;
+  const extraRows = editable && extra.map(x => (
+            <tr key={x.key} style={{ background: 'var(--td-info-soft)' }}>
+              <td><ItemPicker items={(items.data ?? []).filter(i => i.active)} value={x.item_id} onChange={id => setExtra(es => es.map(e => e.key === x.key ? { ...e, item_id: id } : e))} /></td>
+              <td><input className="input sm" style={{ width: 100 }} value={x.lot_no} placeholder="Số lô" onChange={e => setExtra(es => es.map(y => y.key === x.key ? { ...y, lot_no: e.target.value } : y))} /></td>
+              <td><input className="input sm" type="date" value={x.expiry_date} onChange={e => setExtra(es => es.map(y => y.key === x.key ? { ...y, expiry_date: e.target.value } : y))} /></td>
+              {showSystem && <td className="num muted">mới</td>}
+              <td className="num">{qtyBox(x.item_id, '', x.counted_qty, nv => setExtra(es => es.map(y => y.key === x.key ? { ...y, counted_qty: nv } : y)))}</td>
+              <td><UnitCell itemId={x.item_id} /></td>
+              {showSystem && <td />}
+              <td><button className="btn btn-ghost btn-sm icon-only" onClick={() => setExtra(es => es.filter(y => y.key !== x.key))} aria-label="Xóa dòng"><Trash2 size={14} /></button></td>
+            </tr>
+          ));
   return (
     <>
       <PageHeader title={`Kiểm kê #${s.id} · ${s.branch_name}`}
@@ -155,7 +169,14 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
         {editable && isMobile && filtered.length > 0 && <button className="btn btn-primary" style={{ width: '100%', height: 44, justifyContent: 'center', marginBottom: 10 }}
           onClick={() => { const i = filtered.findIndex(l => val(l) === ''); setCur(i < 0 ? 0 : i); }}>
           <ListChecks size={18} /> Đếm từng vật tư ({counted}/{lines.length})</button>}
-        <><div className="table-wrap cards-sm"><table className="data lines-table">
+        <><ListSm head={['Vật tư', 'Thực đếm']} rows={pgL.shown.map(l => {
+          const v = val(l); const d = v === '' ? null : Number(v) - Number(l.system_qty);
+          const info = [l.lot_no && `Lô ${l.lot_no}`, l.expiry_date && `HSD ${fmtDate(l.expiry_date)}`, showSystem && `sổ ${U(l.system_qty, l.item_id, l.unit)}`, !editable && l.note].filter(Boolean).join(' · ');
+          const diff = showSystem && d ? <b style={{ color: d < 0 ? 'var(--td-danger)' : 'var(--td-success)' }}>lệch {U(d, l.item_id, l.unit, { sign: true })}</b> : null;
+          return { key: l.id, title: l.item_name, sub: info || diff ? <>{info}{info && diff && ' · '}{diff}</> : undefined, right: editable ? undefined : v === '' ? <span className="muted">Chưa đếm</span> : U(v, l.item_id, l.unit),
+            onClick: editable ? () => setCur(filtered.indexOf(l)) : undefined,
+            action: editable && <>{qtyBox(l.item_id, l.unit, v, nv => setCounts(c => ({ ...c, [l.id]: nv })))}{!hasPack(byId.get(l.item_id)) && <span className="small muted" style={{ width: 30 }}>{l.unit}</span>}</> };
+        })}><div className="table-wrap cards-sm"><table className="data lines-table">
           <thead><tr><th>Vật tư</th><th style={{ width: 120 }}>Số lô</th><th style={{ width: 110 }}>Hạn dùng</th>{showSystem && <th className="num" style={{ width: 90 }}>Sổ sách</th>}<th className="num" style={{ width: 160 }}>Thực đếm</th>{editable && <th style={{ width: 100 }}>Đơn vị</th>}{showSystem && <th className="num" style={{ width: 90 }}>Lệch</th>}<th style={{ width: '22%' }}>Ghi chú</th></tr></thead>
           <tbody>{pgL.shown.map(l => {
             const v = val(l); const d = v === '' ? null : Number(v) - Number(l.system_qty);
@@ -174,19 +195,9 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
               </tr>
             );
           })}
-          {editable && extra.map(x => (
-            <tr key={x.key} style={{ background: 'var(--td-info-soft)' }}>
-              <td><ItemPicker items={(items.data ?? []).filter(i => i.active)} value={x.item_id} onChange={id => setExtra(es => es.map(e => e.key === x.key ? { ...e, item_id: id } : e))} /></td>
-              <td><input className="input sm" style={{ width: 100 }} value={x.lot_no} placeholder="Số lô" onChange={e => setExtra(es => es.map(y => y.key === x.key ? { ...y, lot_no: e.target.value } : y))} /></td>
-              <td><input className="input sm" type="date" value={x.expiry_date} onChange={e => setExtra(es => es.map(y => y.key === x.key ? { ...y, expiry_date: e.target.value } : y))} /></td>
-              {showSystem && <td className="num muted">mới</td>}
-              <td className="num">{qtyBox(x.item_id, '', x.counted_qty, nv => setExtra(es => es.map(y => y.key === x.key ? { ...y, counted_qty: nv } : y)))}</td>
-              <td><UnitCell itemId={x.item_id} /></td>
-              {showSystem && <td />}
-              <td><button className="btn btn-ghost btn-sm icon-only" onClick={() => setExtra(es => es.filter(y => y.key !== x.key))} aria-label="Xóa dòng"><Trash2 size={14} /></button></td>
-            </tr>
-          ))}</tbody>
-        </table></div>{pgL.pager}</>
+          {extraRows}</tbody>
+        </table></div></ListSm>{pgL.pager}
+        {isMobile && editable && extra.length > 0 && <div className="table-wrap cards-sm" style={{ marginTop: 8 }}><table className="data"><thead><tr><th>Vật tư</th><th>Số lô</th><th>Hạn dùng</th>{showSystem && <th>Sổ sách</th>}<th>Thực đếm</th><th>Đơn vị</th>{showSystem && <th />}<th /></tr></thead><tbody>{extraRows}</tbody></table></div>}</>
         {editable && <button className="btn btn-sm" style={{ marginTop: 8 }} onClick={() => setExtra(es => [...es, { key: seq++, item_id: null, lot_no: '', expiry_date: '', counted_qty: '' }])}><Plus size={14} /> Thêm vật tư / lô tìm thấy ngoài danh sách</button>}
       </section>
       {cur !== null && filtered[cur] && (() => {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, Save, UserCog, Info, EyeOff, Eye, Pencil } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, Empty, Field, Loading, Modal, PageHeader, Switch, useAction, useRpc, usePaged } from '../components/ui';
+import { ListSm } from '../components/mobile-list';
 import { norm } from '../lib/format';
 import type { Profile } from '../lib/types';
 
@@ -44,7 +45,9 @@ function Users() {
       <div className="notice"><Info size={14} style={{ verticalAlign: -2 }} /> <b>Thêm nhân viên:</b> vào Supabase → <b>Authentication → Users → Add user</b> (nhập email + mật khẩu, tick “Auto Confirm User”). Tài khoản sẽ hiện ở đây với trạng thái <i>Chờ kích hoạt</i> — bấm “Sửa” để gán vị trí, chi nhánh và kích hoạt.</div>
       <div className="toolbar"><input className="input" placeholder="Tìm nhân viên…" value={q} onChange={e => setQ(e.target.value)} />{pending > 0 && <Badge tone="warning">{pending} tài khoản chờ kích hoạt</Badge>}</div>
       {users.loading ? <Loading /> : users.error ? <div className="notice danger">{users.error}</div> : !rows.length ? <Empty>Chưa có nhân viên.</Empty> : (
-        <><div className="table-wrap cards-sm"><table className="data">
+        <><ListSm rows={pg.shown.map(u => ({ key: u.id, onClick: () => setEditing(u), title: <>{u.full_name || u.email || '(chưa đặt tên)'}{u.id === session.profile?.id && ' (bạn)'}</>,
+          sub: <>{[u.department_name, u.branch_name].filter(Boolean).join(' · ') || u.email}{u.override_count ? ` · ${u.override_count} quyền riêng` : ''}{!u.active && <> <Badge tone="warning">Chờ kích hoạt / đã khóa</Badge></>}</>,
+          action: has('admin_permissions') && <button className="btn btn-sm" aria-label={`Quyền riêng của ${u.full_name}`} onClick={() => setPermUser(u)}><UserCog size={14} /> Quyền</button> }))}><div className="table-wrap cards-sm"><table className="data">
           <thead><tr><th>Nhân viên</th><th>Bộ phận / Vị trí</th><th>Chi nhánh</th><th>Trạng thái</th><th>Quyền riêng</th><th /></tr></thead>
           <tbody>{pg.shown.map(u => (
             <tr key={u.id}>
@@ -57,7 +60,7 @@ function Users() {
                 {has('admin_permissions') && <button className="btn btn-sm" onClick={() => setPermUser(u)}><UserCog size={14} /> Quyền riêng</button>}</td>
             </tr>
           ))}</tbody>
-        </table></div>{pg.pager}</>
+        </table></div></ListSm>{pg.pager}</>
       )}
       {editing && <UserModal u={editing} depts={depts} branches={branches} onClose={() => setEditing(null)} />}
       {permUser && <UserPermModal u={permUser} onClose={() => setPermUser(null)} />}
@@ -83,7 +86,11 @@ function Branches() {
     <>
       <div className="notice"><Info size={14} style={{ verticalAlign: -2 }} /> <b>Ẩn chi nhánh</b> để nó không còn hiện trong ô chọn chi nhánh, tồn kho, điều chuyển. Phiếu cũ và báo cáo vẫn giữ nguyên, có thể <b>Hiện lại</b> bất cứ lúc nào. Chỉ ẩn được khi chi nhánh đã hết tồn, không còn nhân viên và không còn phiếu điều chuyển dở.</div>
       {list.loading ? <Loading /> : list.error ? <div className="notice danger">{list.error}</div> : (
-        <div className="table-wrap cards-sm"><table className="data">
+        <ListSm rows={(list.data ?? []).map(b => ({ key: b.id, dim: !b.active, title: b.name, sub: <>{[b.stock_items && `${b.stock_items} vật tư`, b.user_count && `${b.user_count} nhân viên`, b.open_transfers && `${b.open_transfers} phiếu dở`, !b.active && 'Đã ẩn'].filter(Boolean).join(' · ') || 'Trống'}</>,
+          action: <><button className="btn btn-sm icon-only" aria-label={`Đổi tên ${b.name}`} onClick={() => { setEdit(b); setName(b.name); }}><Pencil size={14} /></button>
+            {b.code !== 'KT' && (b.active
+              ? <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => { if (confirm(`Ẩn chi nhánh ${b.name}?`)) save(b, { active: false }, `Đã ẩn ${b.name}`); }}>Ẩn</button>
+              : <button className="btn btn-sm" disabled={busy} onClick={() => save(b, { active: true }, `Đã hiện lại ${b.name}`)}>Hiện</button>)}</> }))}><div className="table-wrap cards-sm"><table className="data">
           <thead><tr><th>Chi nhánh</th><th className="num">Vật tư còn tồn</th><th className="num">Nhân viên</th><th className="num">Điều chuyển dở</th><th>Trạng thái</th><th /></tr></thead>
           <tbody>{(list.data ?? []).map(b => (
             <tr key={b.id} style={b.active ? undefined : { opacity: .6 }}>
@@ -95,7 +102,7 @@ function Branches() {
                   ? <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => { if (confirm(`Ẩn chi nhánh ${b.name}?`)) save(b, { active: false }, `Đã ẩn ${b.name}`); }}><EyeOff size={13} /> Ẩn</button>
                   : <button className="btn btn-sm" disabled={busy} onClick={() => save(b, { active: true }, `Đã hiện lại ${b.name}`)}><Eye size={13} /> Hiện lại</button>)}</td>
             </tr>))}</tbody>
-        </table></div>
+        </table></div></ListSm>
       )}
       {edit && <Modal title={`Đổi tên chi nhánh ${edit.name}`} size="narrow" onClose={() => setEdit(null)} footer={<>
         <button className="btn" onClick={() => setEdit(null)}>Đóng</button>

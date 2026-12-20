@@ -346,10 +346,10 @@ function Pager({ total, page, pages, size, onPage }: { total: number; page: numb
   const from = (page - 1) * size + 1, to = Math.min(total, page * size);
   return (
     <div className="pager">
-      <label className="small muted">Hiển thị{' '}
+      <label className="small muted"><span className="hide-mobile">Hiển thị</span>{' '}
         <select className="select sm" value={size} onChange={e => setSharedSize(Number(e.target.value))}>
           {PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
-        </select>{' '}dòng
+        </select>{' '}<span className="hide-mobile">dòng</span>
       </label>
       <span className="small muted">{from}–{to} / {total}</span>
       <span className="spacer" />
