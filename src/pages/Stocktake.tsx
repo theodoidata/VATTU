@@ -95,6 +95,14 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
   const lines = s?.lines ?? [];
   const val = (l: NonNullable<Stocktake['lines']>[number]) => counts[l.id] ?? (l.counted_qty == null ? '' : String(l.counted_qty));
   const filtered = useMemo(() => { const n = norm(q.trim()); return lines.filter(l => !n || norm(l.item_name).includes(n) || norm(l.item_code).includes(n) || norm(l.lot_no).includes(n)); }, [lines, q]);
+  // Phiếu chỉ liệt kê vật tư còn tồn lúc tạo → gõ tìm thì gợi ý thêm vật tư trong danh mục chưa có trong phiếu
+  const outside = useMemo(() => {
+    const n = norm(q.trim());
+    if (!n) return [];
+    const inDoc = new Set([...lines.map(l => l.item_id), ...extra.map(x => x.item_id)]);
+    return (items.data ?? []).filter(i => i.active && !inDoc.has(i.id) && (norm(i.name).includes(n) || norm(i.code).includes(n)));
+  }, [items.data, lines, extra, q]);
+  const addExtra = (item_id: number | null) => setExtra(es => [...es, { key: seq++, item_id, lot_no: '', expiry_date: '', counted_qty: '' }]);
   const counted = lines.filter(l => val(l) !== '').length;
   const diffs = lines.filter(l => val(l) !== '' && Number(val(l)) !== Number(l.system_qty));
   const showSystem = showSys || !editable;
@@ -198,7 +206,14 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
           {extraRows}</tbody>
         </table></div></ListSm>{pgL.pager}
         {isMobile && editable && extra.length > 0 && <div className="table-wrap cards-sm" style={{ marginTop: 8 }}><table className="data"><thead><tr><th>Vật tư</th><th>Số lô</th><th>Hạn dùng</th>{showSystem && <th>Sổ sách</th>}<th>Thực đếm</th><th>Đơn vị</th>{showSystem && <th />}<th /></tr></thead><tbody>{extraRows}</tbody></table></div>}</>
-        {editable && <button className="btn btn-sm" style={{ marginTop: 8 }} onClick={() => setExtra(es => [...es, { key: seq++, item_id: null, lot_no: '', expiry_date: '', counted_qty: '' }])}><Plus size={14} /> Thêm vật tư / lô tìm thấy ngoài danh sách</button>}
+        {editable && outside.length > 0 && <div style={{ marginTop: 10 }}>
+          <p className="muted small" style={{ margin: '0 0 6px' }}>Chưa có trong phiếu (sổ sách không còn tồn). Đếm thấy hàng thì bấm Thêm:</p>
+          {outside.slice(0, 8).map(i => <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 0' }}>
+            <button className="btn btn-sm" onClick={() => addExtra(i.id)}><Plus size={14} /> Thêm</button>
+            <span><span className="item-name">{i.name}</span> <span className="item-code">{i.code}</span></span></div>)}
+          {outside.length > 8 && <p className="muted small" style={{ margin: '4px 0 0' }}>Còn {outside.length - 8} vật tư nữa, gõ thêm chữ để thu hẹp.</p>}
+        </div>}
+        {editable && <button className="btn btn-sm" style={{ marginTop: 8 }} onClick={() => addExtra(null)}><Plus size={14} /> Thêm vật tư / lô tìm thấy ngoài danh sách</button>}
       </section>
       {cur !== null && filtered[cur] && (() => {
         const l = filtered[cur];
