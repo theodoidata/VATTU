@@ -502,7 +502,7 @@ table.data.fixed-cols th { white-space: normal; line-height: 1.25; }
 @media (max-width: 760px) { .toast { top: 64px; bottom: auto; left: 12px; right: 12px; } .hide-mobile { display: none !important; } }
 
 /* Dòng vật tư trong popup: lưới cố định [tên vật tư | số lượng + đơn vị | xóa] — mọi dòng cùng kích thước, tên dài thì bị che bớt */
-.wiz-card { gap: 4px; }
+.wiz-card { gap: 4px; grid-template-columns: minmax(0, 1fr); }
 .wiz-card-head.wiz-line { display: grid; grid-template-columns: minmax(0, 1fr) 116px 32px; gap: 8px; align-items: center; }
 .wiz-line > div, .wiz-line .combo { display: contents; }
 .wiz-line .combo > input { grid-column: 1; grid-row: 1; min-width: 0; }

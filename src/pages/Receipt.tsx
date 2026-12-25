@@ -26,8 +26,8 @@ function NewItemFields({ l, set }: { l: Line; set: (p: Partial<Line>) => void })
         <Badge tone="info">Mới</Badge>
         <button className="btn btn-ghost btn-sm icon-only" title="Bỏ, chọn vật tư có sẵn" aria-label="Bỏ vật tư mới" onClick={() => set(clearNew)}><X size={14} /></button>
       </div>
-      <select className="select sm" value={l.new_group ?? ''} onChange={e => set({ new_group: e.target.value ? Number(e.target.value) : '' })}>
-        <option value="">— Nhóm (không bắt buộc) —</option>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+      <select className="select sm" style={l.new_group ? undefined : { borderColor: 'var(--td-danger)' }} aria-label="Nhóm (bắt buộc)" value={l.new_group ?? ''} onChange={e => set({ new_group: e.target.value ? Number(e.target.value) : '' })}>
+        <option value="">— Chọn nhóm (bắt buộc) —</option>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
       </select>
     </div>
   );
@@ -129,6 +129,7 @@ function useLineCheck(lines: Line[]) {
   const byId = useMemo(() => new Map((items.data ?? []).map(i => [i.id, i])), [items.data]);
   const valid = lines.filter(l => (l.item_id || (isNew(l) && l.new_name!.trim() && l.new_unit?.trim())) && Number(l.qty) > 0);
   const missingLot = valid.some(l => l.item_id && byId.get(l.item_id)?.track_lot && (!l.lot_no.trim() || !l.expiry_date));
+  const missingGroup = valid.some(l => isNew(l) && !l.new_group);
   const payload = valid.map(l => {
     const price = l.price ? Number(l.price) : null;
     if (!l.item_id) return { item_id: null, new_item: { name: l.new_name!.trim(), unit: l.new_unit!.trim(), group_id: l.new_group || null },
@@ -144,7 +145,7 @@ function useLineCheck(lines: Line[]) {
     return { item_id: l.item_id, qty, unit_mode, lot_no: l.lot_no.trim(), expiry_date: l.expiry_date || null, unit_price };
   });
   const total = valid.reduce((a, l) => a + lineAmount(l, l.item_id ? byId.get(l.item_id) : undefined), 0);
-  return { valid, missingLot, payload, total };
+  return { valid, missingLot, missingGroup, payload, total };
 }
 
 function ReceiptForm() {
@@ -163,7 +164,7 @@ function ReceiptForm() {
   const up = (p: Partial<FormDraft>) => setForm(f => ({ ...f, ...p }));
   const setLines = (fn: (ls: Line[]) => Line[]) => setForm(f => ({ ...f, lines: fn(f.lines) }));
   const { run, busy } = useAction();
-  const { valid, missingLot, payload, total } = useLineCheck(form.lines);
+  const { valid, missingLot, missingGroup, payload, total } = useLineCheck(form.lines);
   const isMobile = useIsMobile();
   const prices = usePrices();
   const [wiz, setWiz] = useState(0);
@@ -192,9 +193,9 @@ function ReceiptForm() {
         footer={<>
           {wiz > 1 ? <button className="btn" onClick={() => setWiz(wiz - 1)}><ChevronLeft size={16} /> Quay lại</button> : <button className="btn" onClick={() => setWiz(0)}>Đóng</button>}
           <span className="spacer" />
-          {wiz < 3 ? <button className="btn btn-primary" disabled={!valid.length || (wiz === 2 && missingLot)} onClick={() => setWiz(wiz + 1)}>Tiếp{wiz === 1 ? ` (${valid.length} vật tư)` : ''} <ChevronRight size={16} /></button>
+          {wiz < 3 ? <button className="btn btn-primary" disabled={!valid.length || missingGroup || (wiz === 2 && missingLot)} onClick={() => setWiz(wiz + 1)}>Tiếp{wiz === 1 ? ` (${valid.length} vật tư)` : ''} <ChevronRight size={16} /></button>
             : <><button className="btn" onClick={saveDraft}><Clock size={16} /> Lưu tạm</button>
-              <button className="btn btn-primary" disabled={busy || !valid.length || missingLot} onClick={submit}><Save size={16} /> Lưu phiếu</button></>}
+              <button className="btn btn-primary" title={missingGroup ? 'Vật tư mới chưa chọn nhóm' : undefined} disabled={busy || !valid.length || missingLot || missingGroup} onClick={submit}><Save size={16} /> Lưu phiếu</button></>}
         </>}>
         <div className="wiz-steps">{[1, 2, 3].map(i => <span key={i} className={i <= wiz ? 'on' : ''} />)}</div>
         {wiz === 1 && <>
@@ -217,8 +218,8 @@ function ReceiptForm() {
                 {it?.track_lot && <span className="small text-warning">Cần nhập số lô / hạn dùng ở bước sau</span>}
                 {isNew(l) && <div className="row" style={{ gap: 6, flexWrap: 'nowrap', marginTop: 6 }}><Badge tone="info">Mới</Badge>
                   <UnitInput value={l.new_unit ?? ''} onCommit={u => setL(l.key, { new_unit: u })} />
-                  <select className="select sm" style={{ flex: 1, minWidth: 0 }} value={l.new_group ?? ''} onChange={e => setL(l.key, { new_group: e.target.value ? Number(e.target.value) : '' })}>
-                    <option value="">Nhóm…</option>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+                  <select className="select sm" style={{ flex: 1, minWidth: 0, borderColor: l.new_group ? undefined : 'var(--td-danger)' }} aria-label="Nhóm (bắt buộc)" value={l.new_group ?? ''} onChange={e => setL(l.key, { new_group: e.target.value ? Number(e.target.value) : '' })}>
+                    <option value="">Chọn nhóm…</option>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
                   <button className="btn btn-ghost btn-sm icon-only" aria-label="Bỏ vật tư mới" onClick={() => setL(l.key, clearNew)}><X size={14} /></button></div>}
               </div>
             );
@@ -275,7 +276,7 @@ function ReceiptForm() {
         <span className="spacer" />
         {missingLot && <span className="small" style={{ color: 'var(--td-danger)' }}>Còn vật tư thiếu số lô / hạn dùng</span>}
         <button className="btn" onClick={saveDraft}><Clock size={16} /> Lưu tạm</button>
-        <button className="btn btn-primary" disabled={busy || !valid.length || missingLot} onClick={submit}><Save size={16} /> Lưu phiếu nhập</button>
+        <button className="btn btn-primary" title={missingGroup ? 'Vật tư mới chưa chọn nhóm' : undefined} disabled={busy || !valid.length || missingLot || missingGroup} onClick={submit}><Save size={16} /> Lưu phiếu nhập</button>
       </div>
     </section>
   );
@@ -410,7 +411,7 @@ function EditReceiptModal({ doc, onClose }: { doc: ReceiptDoc; onClose: () => vo
   }) : null);
   const setLines = (fn: (ls: Line[]) => Line[]) => setLinesState(fn(ready ?? []));
   const { run, busy } = useAction();
-  const { valid, missingLot, payload } = useLineCheck(ready ?? []);
+  const { valid, missingLot, missingGroup, payload } = useLineCheck(ready ?? []);
   async function save() {
     const r = await run('edit_receipt', { id: doc.id, receipt_date: head.date, supplier: head.supplier, note: head.note, source: head.source, lines: payload },
       `Đã sửa phiếu nhập #${doc.id}, tồn kho đã điều chỉnh theo chênh lệch`);
@@ -420,7 +421,7 @@ function EditReceiptModal({ doc, onClose }: { doc: ReceiptDoc; onClose: () => vo
     <Modal size="xwide" title={`Sửa phiếu nhập #${doc.id} · ${doc.branch_name}`} onClose={onClose} footer={<>
       <div className="foot-summary small muted">Tồn kho chỉ thay đổi theo phần chênh lệch. Không giảm được số hàng đã xuất dùng / chuyển đi.</div>
       <button className="btn" onClick={onClose}>Đóng</button>
-      <button className="btn btn-primary" disabled={busy || !valid.length || missingLot} onClick={save}><Save size={16} /> Lưu thay đổi</button>
+      <button className="btn btn-primary" title={missingGroup ? 'Vật tư mới chưa chọn nhóm' : undefined} disabled={busy || !valid.length || missingLot || missingGroup} onClick={save}><Save size={16} /> Lưu thay đổi</button>
     </>}>
       <div className="form-grid" style={{ marginBottom: 10 }}>
         <Field label="Ngày nhập"><input className="input" type="date" value={head.date} max={today} onChange={e => setHead(h => ({ ...h, date: e.target.value }))} /></Field>
