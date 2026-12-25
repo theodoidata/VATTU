@@ -382,7 +382,7 @@ export function FilterBlock({ title, children }: { title: string; children: Reac
   return <div className="filter-block"><h3>{title}</h3>{children}</div>;
 }
 
-/** Danh sách nhóm hàng có số lượng, bấm để lọc (thay cho chia tab theo nhóm) */
+/** Danh sách nhóm hàng có số lượng, bấm để lọc (thay cho chia tab theo nhóm). Giá trị 0 = chưa có nhóm */
 export function GroupList({ groups, counts, value, onChange }: {
   groups: { id: number; name: string }[]; counts: Map<number | null, number>; value: number | ''; onChange: (v: number | '') => void;
 }) {
@@ -400,7 +400,7 @@ export function GroupList({ groups, counts, value, onChange }: {
             <span>{g.name}</span><em>{counts.get(g.id)}</em>
           </li>
         ))}
-        {(counts.get(null) ?? 0) > 0 && !n && <li className="muted"><span>Chưa có nhóm</span><em>{counts.get(null)}</em></li>}
+        {(counts.get(null) ?? 0) > 0 && !n && <li className={value === 0 ? 'active' : 'muted'} onClick={() => onChange(value === 0 ? '' : 0)}><span>Chưa có nhóm</span><em>{counts.get(null)}</em></li>}
       </ul>
     </div>
   );

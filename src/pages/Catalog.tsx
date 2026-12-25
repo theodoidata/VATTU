@@ -42,7 +42,7 @@ export default function CatalogPage() {
   const hasMin = (i: Item) => Number(i.default_min_qty) > 0 || Object.values(i.mins).some(v => Number(v) > 0);
   const rows = useMemo(() => {
     const n = norm(q.trim());
-    return (list.data ?? []).filter(i => (!group || i.group_id === group) && (!n || norm(i.name).includes(n) || norm(i.code).includes(n))
+    return (list.data ?? []).filter(i => (group === '' || (i.group_id ?? 0) === group) && (!n || norm(i.name).includes(n) || norm(i.code).includes(n))
       && (lotSel === 'all' || i.track_lot === (lotSel === 'yes'))
       && (actSel === 'all' || i.active === (actSel === 'on'))
       && (priceSel === 'all' || Boolean(prices?.[i.id]) === (priceSel === 'yes'))
@@ -140,7 +140,7 @@ function ItemModal({ item, price, onClose }: { item: Item | null; price: string;
   const [cost, setCost] = useState(price);
   useEffect(() => setCost(price), [price]);   // xóa giá gõ nhầm trong lịch sử → ô giá về giá còn lại
   const [f, setF] = useState(() => ({
-    code: item?.code ?? '', name: item?.name ?? '', group_id: item?.group_id ?? groups[0]?.id ?? null, unit: item?.unit ?? '',
+    code: item?.code ?? '', name: item?.name ?? '', group_id: item ? item.group_id ?? null : groups[0]?.id ?? null, unit: item?.unit ?? '',
     purchase_unit: item?.purchase_unit ?? '', purchase_factor: String(item?.purchase_factor ?? 1), track_lot: item?.track_lot ?? false,
     default_min_qty: String(item?.default_min_qty ?? 0), note: item?.note ?? '', active: item?.active ?? true,
   }));
@@ -180,7 +180,7 @@ function ItemModal({ item, price, onClose }: { item: Item | null; price: string;
       <fieldset disabled={!canEdit} style={{ border: 0, padding: 0, margin: 0 }}>
         <div className="form-grid">
           <Field label={item ? 'Mã vật tư' : 'Mã vật tư (để trống = tự tạo)'}><input className="input" value={f.code} onChange={e => up({ code: e.target.value.toUpperCase() })} placeholder={item ? 'VD: TT-LIDO' : 'Tự tạo: VT-0001, VT-0002…'} /></Field>
-          <Field label="Nhóm"><select className="select" value={f.group_id ?? ''} onChange={e => up({ group_id: Number(e.target.value) })}>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+          <Field label="Nhóm"><select className="select" value={f.group_id ?? ''} onChange={e => up({ group_id: e.target.value ? Number(e.target.value) : null })}>{f.group_id == null && <option value="">Chưa có nhóm</option>}{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
         </div>
         <div style={{ marginTop: 10 }}><Field label="Tên vật tư (gồm hãng, quy cách)"><input className="input" value={f.name} onChange={e => up({ name: e.target.value })} placeholder="VD: Lidocaine 2% 1.8ml" /></Field></div>
         <div className="form-grid" style={{ marginTop: 10 }}>

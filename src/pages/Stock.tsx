@@ -34,7 +34,7 @@ export default function StockPage() {
   const rows = useMemo(() => {
     const n = norm(q.trim());
     return (data ?? []).filter(r => {
-      if (group && r.group_id !== group) return false;
+      if (group !== '' && (r.group_id ?? 0) !== group) return false;
       if (lotSel !== 'all' && r.track_lot !== (lotSel === 'yes')) return false;
       if (n && !norm(r.name).includes(n) && !norm(r.code).includes(n)) return false;
       const { level, exp } = rowAlerts(r, today);
