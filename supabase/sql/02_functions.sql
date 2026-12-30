@@ -1318,6 +1318,8 @@ declare
   v_total  numeric := 0;
   l        transfer_lines;
   lot      record;
+  a        record;
+  v_added  text;
 begin
   select * into t from transfers where id = (p->>'id')::bigint for update;
   if t.id is null then raise exception 'Không tìm thấy phiếu điều chuyển.'; end if;
@@ -1326,6 +1328,18 @@ begin
     if t.status <> 'pending' then raise exception 'Phiếu không ở trạng thái chờ duyệt.'; end if;
     perform app.require('inv_transfer_approve');
     perform app.require_branch(t.from_branch_id);
+    -- Người duyệt bổ sung vật tư vào phiếu (không phải làm phiếu mới): số yêu cầu = số duyệt
+    for a in select * from jsonb_to_recordset(coalesce(p->'add_lines', '[]'::jsonb)) as x(item_id int, qty numeric) loop
+      if a.item_id is null or not exists (select 1 from items where id = a.item_id and active) then
+        raise exception 'Vật tư bổ sung không hợp lệ.';
+      end if;
+      if coalesce(a.qty, 0) <= 0 then raise exception '% — nhập số lượng bổ sung.', app.item_label(a.item_id); end if;
+      if exists (select 1 from transfer_lines where transfer_id = t.id and item_id = a.item_id) then
+        raise exception '% đã có trong phiếu, hãy sửa số lượng duyệt ở dòng đó.', app.item_label(a.item_id);
+      end if;
+      insert into transfer_lines (transfer_id, item_id, qty_requested) values (t.id, a.item_id, a.qty);
+      v_added := coalesce(v_added || ', ', '') || app.item_label(a.item_id) || ' ×' || app.fmt(a.qty);
+    end loop;
     for l in select * from transfer_lines where transfer_id = t.id loop
       v_qty := coalesce((select nullif(x->>'qty_approved', '')::numeric
                            from jsonb_array_elements(coalesce(p->'lines', '[]'::jsonb)) x
@@ -1345,8 +1359,8 @@ begin
     end loop;
     if v_total = 0 then raise exception 'Tất cả số lượng duyệt bằng 0 — hãy dùng Từ chối.'; end if;
     update transfers set status = 'approved', approved_by = me.id, approved_at = now(),
-           note = coalesce(note, '') || case when v_reason is null then '' else
-                  E'\n[Duyệt] ' || v_reason end
+           note = nullif(trim(coalesce(note, '') || case when v_reason is null then '' else E'\n[Duyệt] ' || v_reason end
+                  || case when v_added is null then '' else E'\n[Bên cấp bổ sung] ' || v_added end), '')
      where id = t.id;
 
   elsif v_action = 'reject' then

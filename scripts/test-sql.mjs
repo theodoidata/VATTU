@@ -96,7 +96,14 @@ await ok('Quy trình điều chuyển 4 bước + phân quyền từng bước',
   assert(t.status === 'pending' && t.code.startsWith('DC'));
   assert(await throws(() => call(U(6), 'transfer_action', { id: t.id, action: 'approve' })), 'kho Mạo Khê không duyệt thay Hạ Long');
   assert(await throws(() => call(U(5), 'transfer_action', { id: t.id, action: 'approve' })), 'QL Mạo Khê không duyệt thay Hạ Long');
-  const ap = await call(U(3), 'transfer_action', { id: t.id, action: 'approve', lines: [{ line_id: t.lines[0].id, qty_approved: 8 }] });
+  const extraItem = (await db.query("select i.id from items i join stock_lots l on l.item_id=i.id and l.branch_id=5 and l.qty >= 2 and (l.expiry_date is null or l.expiry_date > current_date) where i.active and i.id <> all($1::int[]) limit 1", [t.lines.map(x => x.item_id)])).rows[0].id;
+  assert(await throws(() => call(U(3), 'transfer_action', { id: t.id, action: 'approve', add_lines: [{ item_id: t.lines[0].item_id, qty: 1 }] })), 'bổ sung trùng dòng');
+  assert(await throws(() => call(U(3), 'transfer_action', { id: t.id, action: 'approve', add_lines: [{ item_id: extraItem, qty: 99999 }] })), 'bổ sung quá tồn');
+  assert(Number((await db.query('select count(*) c from transfer_lines where transfer_id=$1', [t.id])).rows[0].c) === t.lines.length, 'lỗi mà vẫn thêm dòng');
+  const ap = await call(U(3), 'transfer_action', { id: t.id, action: 'approve', lines: [{ line_id: t.lines[0].id, qty_approved: 8 }], add_lines: [{ item_id: extraItem, qty: 2 }] });
+  const added = (await db.query('select qty_requested, qty_approved from transfer_lines where transfer_id=$1 and item_id=$2', [t.id, extraItem])).rows[0];
+  assert(added && Number(added.qty_requested) === 2 && Number(added.qty_approved) === 2, 'dòng bổ sung');
+  assert(/Bên cấp bổ sung/.test((await db.query('select note from transfers where id=$1', [t.id])).rows[0].note), 'ghi chú bổ sung');
   assert(ap.status === 'approved' && Number(ap.lines[0].qty_approved) === 8);
   await call(U(3), 'transfer_action', { id: t.id, action: 'ship' });
   assert((await qty(5, 'TT-ARTI')) === b0 - 8, 'chưa trừ B');

@@ -548,6 +548,15 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
   const approving = s === 'pending' && has('inv_transfer_approve') && mine(t.from_branch_id);
   const costs = useCosts();
   const cost = costs.transfer(t, approving ? l => Number(approveQty[l.id] || 0) : undefined);
+  // Người duyệt (bên A) bổ sung vật tư vào phiếu ngay khi duyệt
+  const [adds, setAdds] = useState<PushLine[]>([]);
+  const fromStock = useRpc<StockRow[]>(approving ? 'get_stock' : null, { branch_id: t.from_branch_id });
+  const addItems = useMemo(() => (fromStock.data ?? []).filter(r => Number(r.usable_qty) > 0 && !t.lines.some(l => l.item_id === r.id))
+    .map(r => ({ id: r.id, code: r.code, name: r.name, unit: r.unit, group_name: r.group_name, extra: <span>còn {fmtUnits(r.usable_qty, r)}</span> })), [fromStock.data, t.lines]);
+  const setAdd = (key: number, patch: Partial<PushLine>) => setAdds(ls => ls.map(l => (l.key === key ? { ...l, ...patch } : l)));
+  const addReady = adds.filter(a => a.item_id && Number(a.qty) > 0);
+  const addOver = (a: PushLine) => a.item_id != null && Number(a.qty) > Number(fromStock.data?.find(r => r.id === a.item_id)?.usable_qty ?? 0);
+  const addPending = adds.some(a => a.item_id ? !(Number(a.qty) > 0) : a.qty !== '');
   const doPrint = () => {
     const pc = costs.transfer(t);   // in theo số đã lưu trên phiếu; người không có quyền xem giá thì in không có tiền
     const money = (v: number | null | undefined) => (v == null ? '' : esc(fmtMoney(v)));
@@ -584,7 +593,7 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
       <button className="btn" onClick={doPrint}><Printer size={16} /> In phiếu</button>
       <button className="btn" onClick={onClose}>Đóng</button>
       {s === 'pending' && has('inv_transfer_approve') && mine(t.from_branch_id) &&
-        <button className="btn btn-primary" disabled={busy} onClick={() => act('approve', { lines: t.lines.map(l => ({ line_id: l.id, qty_approved: Number(approveQty[l.id] || 0) })) }, 'Đã duyệt yêu cầu')}><Check size={16} /> Duyệt</button>}
+        <button className="btn btn-primary" disabled={busy || addPending} title={addPending ? 'Dòng bổ sung chưa nhập đủ vật tư / số lượng' : undefined} onClick={() => act('approve', { lines: t.lines.map(l => ({ line_id: l.id, qty_approved: Number(approveQty[l.id] || 0) })), add_lines: addReady.map(a => ({ item_id: a.item_id, qty: Number(a.qty) })) }, addReady.length ? `Đã duyệt yêu cầu, bổ sung ${addReady.length} vật tư` : 'Đã duyệt yêu cầu')}><Check size={16} /> Duyệt{addReady.length ? ` (+${addReady.length} vật tư)` : ''}</button>}
       {s === 'approved' && has('inv_transfer_ship') && mine(t.from_branch_id) &&
         <button className="btn btn-primary" disabled={busy} onClick={() => act('ship', {}, `Đã gửi hàng — kho ${t.from_branch_name} đã được trừ`)}><Truck size={16} /> Xác nhận đã gửi hàng</button>}
       {s === 'shipped' && has('inv_transfer_receive') && mine(t.to_branch_id) &&
@@ -633,6 +642,19 @@ function DetailModal({ t, onClose }: { t: Transfer; onClose: () => void }) {
       {cost && <div style={{ textAlign: 'right', marginTop: 10 }}>
         <CostTotal c={cost} label={s === 'shipped' || s === 'received' ? 'Tổng giá trị đã gửi' : 'Tổng giá trị'} />
         {cost.short && <div>Giá trị thực nhận: <b>{fmtMoney(cost.received)}</b> <span className="text-danger">(thiếu {fmtMoney(cost.total - (cost.received ?? 0))})</span></div>}
+      </div>}
+      {approving && <div style={{ marginTop: 10 }}>
+        {adds.length > 0 && <div className="stack-sm" style={{ display: 'grid', gap: 6 }}>
+          <b className="small">Bên cấp bổ sung thêm</b>
+          {adds.map(a => (
+            <div key={a.key} className="row" style={{ gap: 8, flexWrap: 'nowrap', alignItems: 'center' }}>
+              <div style={{ flex: 1, minWidth: 0 }}><ItemPicker items={addItems} value={a.item_id} placeholder="Tìm vật tư bổ sung…" emptyText={`Không có vật tư còn hàng ở ${t.from_branch_name}`}
+                exclude={adds.filter(x => x.key !== a.key).map(x => x.item_id!).filter(Boolean)} onChange={id => setAdd(a.key, { item_id: id })} /></div>
+              <ItemQtyInput itemId={a.item_id} value={a.qty} onChange={v => setAdd(a.key, { qty: v })} bad={addOver(a)} showUnit />
+              <button className="btn btn-ghost btn-sm icon-only" aria-label="Bỏ dòng bổ sung" onClick={() => setAdds(ls => ls.filter(x => x.key !== a.key))}><Trash2 size={15} /></button>
+            </div>))}
+        </div>}
+        <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => setAdds(ls => [...ls, { key: seq++, item_id: null, qty: '' }])}><Plus size={14} /> Bổ sung vật tư vào phiếu</button>
       </div>}
       {s === 'pending' && has('inv_transfer_approve') && mine(t.from_branch_id) && <p className="muted small">Có thể sửa số lượng duyệt (nhập 0 nếu không cấp vật tư đó). Hệ thống kiểm tra kho {t.from_branch_name} còn đủ hàng còn hạn.</p>}
       {s === 'approved' && <p className="muted small">Khi bấm “Đã gửi”, hệ thống tự trừ kho {t.from_branch_name} theo lô hết hạn sớm nhất trước, và lô/hạn dùng sẽ được chuyển nguyên sang {t.to_branch_name}.</p>}
