@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, ArrowLeft, Save, Send, CheckCheck, Undo2, Download, Trash2, ChevronLeft, ChevronRight, ListChecks, LockOpen } from 'lucide-react';
+import { Plus, ArrowLeft, Save, Send, CheckCheck, Undo2, Download, Trash2, ChevronLeft, ChevronRight, ListChecks, LockOpen, Printer } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, Empty, Field, ItemPicker, Loading, Modal, PageHeader, QtyInput, DeleteDocButton, UnitCell, useAction, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
 import { ListSm } from '../components/mobile-list';
@@ -7,6 +7,7 @@ import { fmtDate, fmtDateTime, hasPack, norm } from '../lib/format';
 import type { Item, Stocktake } from '../lib/types';
 import { exportExcel, sheet } from '../lib/excel';
 import { handoff } from '../lib/handoff';
+import { esc, printPage } from '../lib/print';
 
 const ST: Record<Stocktake['status'], { label: string; tone: string }> = {
   draft: { label: 'Đang đếm', tone: 'info' },
@@ -163,6 +164,29 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
     ])]);
   }
 
+  // In phiếu: đang đếm thì in tờ đếm (ô Thực đếm để trống ghi tay, ẩn sổ sách nếu đang ẩn); đã nộp / chốt thì in đủ sổ sách – thực đếm – lệch
+  function doPrint() {
+    if (!s) return;
+    const sys = showSystem;
+    const rows = lines.map((l, i) => {
+      const v = val(l); const d = v === '' ? null : Number(v) - Number(l.system_qty);
+      return `<tr><td class="num">${i + 1}</td><td>${esc(l.item_code)}</td><td>${esc(l.item_name)}</td><td>${esc(l.lot_no)}</td><td>${l.expiry_date ? esc(fmtDate(l.expiry_date)) : ''}</td>
+        ${sys ? `<td class="num">${esc(U(l.system_qty, l.item_id, l.unit))}</td>` : ''}
+        <td class="num" style="min-width:80px">${v === '' ? '' : esc(U(v, l.item_id, l.unit))}</td><td>${esc(l.unit)}</td>
+        ${sys ? `<td class="num">${d ? esc(U(d, l.item_id, l.unit, { sign: true })) : d === 0 ? '0' : ''}</td>` : ''}
+        <td style="min-width:110px">${esc(notes[l.id] ?? l.note ?? '')}</td></tr>`;
+    }).join('');
+    printPage({
+      title: 'Phiếu kiểm kê', subtitle: `Số #${s.id} · ${s.group_name ?? 'Toàn bộ vật tư'}`, branch: s.branch_name,
+      meta: [['Chi nhánh / kho', s.branch_name], ['Trạng thái', ST[s.status].label], ['Người tạo', `${s.created_by_name ?? ''} · ${fmtDateTime(s.created_at)}`],
+        ['Đã đếm', `${counted}/${lines.length} dòng${sys ? ` · lệch ${diffs.length}` : ''}`],
+        ...(s.approved_by_name ? [['Người chốt', `${s.approved_by_name} · ${fmtDateTime(s.approved_at)}`] as [string, string]] : []),
+        ...(s.note ? [['Ghi chú', s.note] as [string, string]] : [])],
+      body: `<table><thead><tr><th class="num">STT</th><th>Mã</th><th>Vật tư</th><th>Số lô</th><th>Hạn dùng</th>${sys ? '<th class="num">Sổ sách</th>' : ''}<th class="num">Thực đếm</th><th>ĐVT</th>${sys ? '<th class="num">Lệch</th>' : ''}<th>Ghi chú</th></tr></thead><tbody>${rows}</tbody></table>`,
+      signatures: ['Người đếm', 'Quản lý chi nhánh'],
+    });
+  }
+
   if (st.loading && !s) return <Loading />;
   if (st.error || !s) return <div className="notice danger">{st.error}</div>;
   const extraRows = editable && extra.map(x => (
@@ -184,6 +208,7 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
         actions={<>
           <button className="btn" onClick={onBack}><ArrowLeft size={16} /> Danh sách</button>
           <DeleteDocButton type="stocktake" id={s.id} label={`phiếu kiểm kê #${s.id}`} onDone={onBack} />
+          <button className="btn" onClick={doPrint}><Printer size={16} /> In phiếu</button>
           {has('inv_report_export') && <button className="btn" onClick={doExport}><Download size={16} /> Excel</button>}
           {editable && <button className="btn" disabled={busy} onClick={() => save(false)}><Save size={16} /> Lưu tạm</button>}
           {editable && <button className="btn btn-primary" disabled={busy} onClick={() => (counted < lines.length ? setConfirmBlank(true) : save(true))}><Send size={16} /> Nộp phiếu</button>}
