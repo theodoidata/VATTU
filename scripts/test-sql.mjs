@@ -336,6 +336,29 @@ await ok('BGĐ xóa mọi phiếu điều chuyển + kiểm kê (trạng thái b
     }
   }
 });
+await ok('Gộp mã cũ vào mã mới: chuyển tồn, lịch sử, xóa mã cũ', async () => {
+  const lots = (await db.query("select l.item_id, i.code, l.branch_id, l.lot_no, l.expiry_date, l.qty from stock_lots l join items i on i.id=l.item_id where l.qty > 0 and l.branch_id=1 order by l.id limit 1")).rows[0];
+  const total0 = Number((await db.query('select sum(qty) s from stock_lots')).rows[0].s);
+  const n = await call(U(1), 'save_item', { name: 'Mã mới gộp thử', unit: 'cái', group_id: 1 });
+  // mã mới đã có sẵn 1 lô trùng (cùng chi nhánh / số lô / hạn) để thử cộng dồn
+  await call(U(1), 'record_receipt', { branch_id: 1, lines: [{ item_id: n.id, qty: 3, unit_mode: 'base', lot_no: lots.lot_no, expiry_date: lots.expiry_date }] });
+  const u = await call(U(1), 'record_usage', { branch_id: 1, lines: [{ item_id: lots.item_id, qty: 1, reason: 'Điều trị' }] });
+  const oldQty = Number((await db.query('select coalesce(sum(qty),0) s from stock_lots where item_id=$1', [lots.item_id])).rows[0].s);
+  assert(await throws(() => call(U(2), 'merge_item', { from_id: lots.item_id, to_id: n.id })), 'QL không được gộp');
+  assert(await throws(() => call(U(1), 'merge_item', { from_id: n.id, to_id: n.id })), 'gộp chính nó');
+  await call(U(1), 'merge_item', { from_id: lots.item_id, to_id: n.id });
+  assert(Number((await db.query('select count(*) c from items where id=$1', [lots.item_id])).rows[0].c) === 0, 'mã cũ còn');
+  const newQty = Number((await db.query('select sum(qty) s from stock_lots where item_id=$1', [n.id])).rows[0].s);
+  assert(newQty === oldQty + 3, `tồn mới ${newQty} ≠ ${oldQty}+3`);
+  assert(Number((await db.query('select sum(qty) s from stock_lots')).rows[0].s) === total0 + 3 - 1, 'tổng tồn đổi');
+  const bad = (await db.query("select count(*) c from stock_lots where item_id=$1 and branch_id=1 group by lot_no, coalesce(expiry_date,'9999-12-31') having count(*)>1", [n.id])).rows;
+  assert(!bad.length, 'trùng lô');
+  const mv = (await db.query('select l.item_id = m.item_id ok from movements m join stock_lots l on l.id = m.lot_id where m.item_id=$1', [n.id])).rows;
+  assert(mv.length && mv.every(r => r.ok), 'sổ kho lệch lô');
+  // phiếu xuất cũ giờ thuộc mã mới, xóa phiếu vẫn trả tồn đúng
+  await call(U(1), 'delete_doc', { type: 'usage', id: u.id ?? u.doc_id });
+  assert(Number((await db.query('select sum(qty) s from stock_lots where item_id=$1', [n.id])).rows[0].s) === newQty + 1, 'xóa phiếu sau gộp');
+});
 await ok('Nhập kho vật tư mới gõ tay → tự tạo danh mục + tồn; xóa danh mục khi không còn phiếu', async () => {
   const r = await call(U(2), 'record_receipt', { branch_id: 5, lines: [
     { item_id: null, new_item: { name: '  Vật tư  thử mới ', unit: 'cái' }, qty: 7, unit_mode: 'base' },

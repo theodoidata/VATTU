@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Banknote, Download, FolderPen, FolderPlus, Save, Trash2 } from 'lucide-react';
+import { Plus, Banknote, Download, FolderPen, FolderPlus, Merge, Save, Trash2 } from 'lucide-react';
 import { useApp } from '../lib/app-context';
-import { Badge, Chips, Empty, Field, FilterBlock, FilterPanel, GroupList, Loading, Modal, MoneyInput, PageHeader, useAction, useIsMobile, usePrices, useRpc, usePaged } from '../components/ui';
+import { Badge, Chips, Empty, Field, FilterBlock, FilterPanel, GroupList, ItemPicker, Loading, Modal, MoneyInput, PageHeader, useAction, useIsMobile, usePrices, useRpc, usePaged } from '../components/ui';
 import { ListSm } from '../components/mobile-list';
 import { fmtDate, fmtMoney, fmtQty, fmtUnits, hasPack, norm } from '../lib/format';
 import type { Item, ItemPrice, PriceHistoryRow } from '../lib/types';
@@ -127,12 +127,13 @@ export default function CatalogPage() {
       </div>
       {groupsOpen && <GroupsModal counts={groupCounts} onClose={() => setGroupsOpen(false)} />}
       {addGroup && <AddGroupModal onClose={() => setAddGroup(false)} />}
-      {editing && <ItemModal item={editing === 'new' ? null : editing} price={editing === 'new' ? '' : curPrice(editing)} onClose={() => setEditing(null)} />}
+      {editing && <ItemModal items={list.data ?? []} item={editing === 'new' ? null : editing} price={editing === 'new' ? '' : curPrice(editing)} onClose={() => setEditing(null)} />}
     </>
   );
 }
 
-function ItemModal({ item, price, onClose }: { item: Item | null; price: string; onClose: () => void }) {
+function ItemModal({ items, item, price, onClose }: { items: Item[]; item: Item | null; price: string; onClose: () => void }) {
+  const [merging, setMerging] = useState(false);
   const { groups, has, branches, canAct, toast } = useApp();
   const canEdit = has('inv_catalog_manage');
   const canMin = has('inv_min_manage');
@@ -169,10 +170,12 @@ function ItemModal({ item, price, onClose }: { item: Item | null; price: string;
     onClose();
   }
   return (
+    <>
     <Modal title={item ? `Vật tư ${item.code}` : 'Thêm vật tư'} onClose={onClose} footer={<>
       {item && canEdit && <button className="btn btn-danger" disabled={busy} title="Xóa vật tư tạo thừa / nhầm (chỉ khi chưa có phiếu nào dùng tới)"
         onClick={async () => { if (window.confirm(`Xóa hẳn “${item.name}” khỏi danh mục?`) && await run('delete_item', { id: item.id }, `Đã xóa “${item.name}” khỏi danh mục`)) onClose(); }}>
         <Trash2 size={15} /> Xóa vật tư</button>}
+      {item && canEdit && has('inv_doc_delete') && <button className="btn" disabled={busy} title="Chuyển toàn bộ tồn và lịch sử sang một mã khác rồi xóa mã này" onClick={() => setMerging(true)}><Merge size={15} /> Gộp vào mã khác</button>}
       <span className="spacer" />
       <button className="btn" onClick={onClose}>Đóng</button>
       {(canEdit || canMin) && <button className="btn btn-primary" disabled={busy || (canEdit && ((item && !f.code.trim()) || !f.name.trim() || !f.unit.trim() || f.group_id == null))} onClick={save}>Lưu</button>}
@@ -211,6 +214,37 @@ function ItemModal({ item, price, onClose }: { item: Item | null; price: string;
           </div>
         </>
       )}
+    </Modal>
+    {merging && item && <MergeModal from={item} items={items} onClose={() => setMerging(false)} onDone={onClose} />}</>
+  );
+}
+
+/** Gộp mã cũ vào mã mới: chuyển tồn (từng lô), lịch sử phiếu, sổ kho sang mã mới rồi xóa mã cũ (BGĐ) */
+function MergeModal({ from, items, onClose, onDone }: { from: Item; items: Item[]; onClose: () => void; onDone: () => void }) {
+  const [to, setTo] = useState<number | null>(null);
+  const [sure, setSure] = useState(false);
+  const { run, busy } = useAction();
+  const t = items.find(i => i.id === to);
+  const stock = useRpc<{ branch_name: string; qty: number }[]>('get_item_branches', { item_id: from.id });
+  const have = (stock.data ?? []).filter(b => Number(b.qty) > 0);
+  const unitDiff = t && t.unit.trim().toLowerCase() !== from.unit.trim().toLowerCase();
+  return (
+    <Modal title={`Gộp ${from.code} vào mã khác`} onClose={onClose} footer={<>
+      <button className="btn" onClick={onClose}>Đóng</button>
+      <button className="btn btn-primary" disabled={busy || !t || !sure} onClick={async () => {
+        if (await run('merge_item', { from_id: from.id, to_id: to }, `Đã gộp ${from.code} vào ${t!.code} và xóa mã cũ`)) { onClose(); onDone(); }
+      }}><Merge size={16} /> Gộp và xóa mã cũ</button>
+    </>}>
+      <div className="stack">
+        <div className="notice"><b>Mã cũ:</b> {from.code} · {from.name} ({from.unit})<br />
+          <span className="small">Tồn hiện có: {stock.loading ? '…' : have.length ? have.map(b => `${b.branch_name} ${fmtQty(b.qty)}`).join(', ') : 'không còn tồn'}</span></div>
+        <Field label="Gộp vào mã mới"><ItemPicker items={items.filter(i => i.active)} value={to} exclude={[from.id]} placeholder="Gõ tên hoặc mã VT-…" onChange={id => { setTo(id); setSure(false); }} /></Field>
+        {t && <>
+          {unitDiff && <div className="notice warning">Đơn vị khác nhau: mã cũ tính <b>{from.unit}</b>, mã mới tính <b>{t.unit}</b>. Số lượng chuyển nguyên số: 1 {from.unit} thành 1 {t.unit}.</div>}
+          <p className="small" style={{ margin: 0 }}>Toàn bộ tồn ở mọi chi nhánh, các phiếu nhập / xuất / điều chuyển / kiểm kê cũ và sổ kho của <b>{from.code}</b> sẽ chuyển sang <b>{t.code} · {t.name}</b>. Sau đó mã {from.code} bị <b>xóa hẳn</b>, không hoàn tác được.</p>
+          <label className="check"><input type="checkbox" checked={sure} onChange={e => setSure(e.target.checked)} /> Tôi đã kiểm tra đúng là cùng một vật tư</label>
+        </>}
+      </div>
     </Modal>
   );
 }

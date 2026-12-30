@@ -870,6 +870,64 @@ begin
 end $$;
 
 -- Xóa vật tư tạo thừa / nhầm. Chỉ xóa được khi chưa có phiếu nào dùng tới (nếu đã có thì tắt "Đang dùng").
+-- Gộp vật tư (BGĐ): chuyển toàn bộ tồn (từng lô), lịch sử phiếu, sổ kho, tối thiểu, giá vốn của mã cũ
+-- sang mã mới rồi xóa mã cũ. Số lượng giữ nguyên theo đơn vị dùng (1 cái mã cũ = 1 đơn vị dùng mã mới).
+create or replace function public.merge_item(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, app as $$
+declare
+  v_from int := nullif(p->>'from_id', '')::int;
+  v_to   int := nullif(p->>'to_id', '')::int;
+  f items; t items;
+  l stock_lots;
+  v_dst bigint;
+  v_lots int := 0;
+begin
+  perform app.me();
+  perform app.require('inv_catalog_manage');
+  perform app.require('inv_doc_delete');
+  select * into f from items where id = v_from for update;
+  select * into t from items where id = v_to for update;
+  if f.id is null or t.id is null then raise exception 'Không tìm thấy vật tư.'; end if;
+  if f.id = t.id then raise exception 'Hãy chọn một mã khác để gộp vào.'; end if;
+
+  -- Tồn kho theo lô: trùng lô (cùng chi nhánh, số lô, hạn) thì cộng dồn vào lô của mã mới, còn lại chuyển nguyên lô
+  for l in select * from stock_lots where item_id = f.id for update loop
+    select id into v_dst from stock_lots
+     where branch_id = l.branch_id and item_id = t.id and lot_no = l.lot_no
+       and coalesce(expiry_date, '9999-12-31'::date) = coalesce(l.expiry_date, '9999-12-31'::date);
+    if v_dst is null then
+      update stock_lots set item_id = t.id where id = l.id;
+    else
+      update stock_lots set qty = qty + l.qty where id = v_dst;
+      update movements set lot_id = v_dst where lot_id = l.id;
+      update usage_lines u set lots = (select jsonb_agg(case when (x->>'lot_id')::bigint = l.id then jsonb_set(x, '{lot_id}', to_jsonb(v_dst)) else x end)
+                                         from jsonb_array_elements(u.lots) x)
+       where u.item_id = f.id and u.lots @> jsonb_build_array(jsonb_build_object('lot_id', l.id));
+      update transfer_lines u set lots = (select jsonb_agg(case when (x->>'lot_id')::bigint = l.id then jsonb_set(x, '{lot_id}', to_jsonb(v_dst)) else x end)
+                                            from jsonb_array_elements(u.lots) x)
+       where u.item_id = f.id and u.lots @> jsonb_build_array(jsonb_build_object('lot_id', l.id));
+      delete from stock_lots where id = l.id;
+    end if;
+    v_lots := v_lots + 1;
+  end loop;
+
+  update movements       set item_id = t.id where item_id = f.id;
+  update usage_lines     set item_id = t.id where item_id = f.id;
+  update receipt_lines   set item_id = t.id where item_id = f.id;
+  update transfer_lines  set item_id = t.id where item_id = f.id;
+  update stocktake_lines set item_id = t.id where item_id = f.id;
+  -- Tối thiểu riêng chi nhánh: mã mới chưa đặt thì lấy của mã cũ
+  insert into item_branch_settings (item_id, branch_id, min_qty)
+  select t.id, branch_id, min_qty from item_branch_settings where item_id = f.id
+  on conflict (item_id, branch_id) do nothing;
+  -- Giá vốn: mã mới chưa có giá thì lấy lịch sử giá của mã cũ
+  if not exists (select 1 from item_prices where item_id = t.id) then
+    update item_prices set item_id = t.id where item_id = f.id;
+  end if;
+  delete from items where id = f.id;
+  return jsonb_build_object('ok', true, 'to_id', t.id, 'lots', v_lots);
+end $$;
+
 create or replace function public.delete_item(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, app as $$
 declare
