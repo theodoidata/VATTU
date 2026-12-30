@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Plus, ArrowLeft, Save, Send, CheckCheck, Undo2, Download, Trash2, ChevronLeft, ChevronRight, ListChecks } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, ArrowLeft, Save, Send, CheckCheck, Undo2, Download, Trash2, ChevronLeft, ChevronRight, ListChecks, LockOpen } from 'lucide-react';
 import { useApp } from '../lib/app-context';
 import { Badge, Empty, Field, ItemPicker, Loading, Modal, PageHeader, QtyInput, DeleteDocButton, UnitCell, useAction, useRpc, usePaged, useUnits, useIsMobile } from '../components/ui';
 import { ListSm } from '../components/mobile-list';
@@ -104,6 +104,7 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
   }, [items.data, lines, extra, q]);
   const addExtra = (item_id: number | null) => setExtra(es => [...es, { key: seq++, item_id, lot_no: '', expiry_date: '', counted_qty: '' }]);
   const counted = lines.filter(l => val(l) !== '').length;
+  const blanks = lines.filter(l => l.note === 'Không tìm thấy (để trống khi nộp)').length;
   const diffs = lines.filter(l => val(l) !== '' && Number(val(l)) !== Number(l.system_qty));
   const showSystem = showSys || !editable;
   const [confirmBlank, setConfirmBlank] = useState(false);
@@ -112,15 +113,42 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
   const isMobile = useIsMobile();
   const [cur, setCur] = useState<number | null>(null);
 
-  const payload = (submit: boolean) => ({
-    id, submit,
-    lines: lines.filter(l => counts[l.id] !== undefined || notes[l.id] !== undefined)
-      .map(l => ({ id: l.id, counted_qty: val(l) === '' ? null : Number(val(l)), note: notes[l.id] ?? l.note })),
-    new_lines: extra.filter(x => x.item_id && x.counted_qty !== '').map(x => ({ item_id: x.item_id, lot_no: x.lot_no, expiry_date: x.expiry_date || null, counted_qty: Number(x.counted_qty) })),
-  });
-  const save = async (submit: boolean) => {
-    if (await run('save_stocktake', payload(submit), submit ? 'Đã nộp phiếu kiểm kê, chờ quản lý chốt' : 'Đã lưu số đếm')) { setCounts({}); setNotes({}); setExtra([]); st.reload(); }
+  // Số đếm gõ vào được giữ trên máy và tự lưu lên máy chủ sau 2 giây ngừng gõ (lưu tạm) → làm dở mở lại vẫn còn.
+  // sent = giá trị đã lưu lên máy chủ, chỉ gửi những ô thay đổi so với lần lưu trước.
+  const sent = useRef<{ c: Record<number, string>; n: Record<number, string> }>({ c: {}, n: {} });
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const [saving, setSaving] = useState(false);
+  const readyExtra = extra.filter(x => x.item_id && x.counted_qty !== '');
+  const dirtyLines = lines.filter(l => (counts[l.id] !== undefined && counts[l.id] !== sent.current.c[l.id]) || (notes[l.id] !== undefined && notes[l.id] !== sent.current.n[l.id]));
+  const dirty = dirtyLines.length > 0 || readyExtra.length > 0;
+  const save = async (submit: boolean, auto = false) => {
+    const ls = dirtyLines, ex = readyExtra;
+    if (auto && !ls.length && !ex.length) return;
+    const p = { id, submit,
+      lines: ls.map(l => ({ id: l.id, counted_qty: val(l) === '' ? null : Number(val(l)), note: notes[l.id] ?? l.note })),
+      new_lines: ex.map(x => ({ item_id: x.item_id, lot_no: x.lot_no, expiry_date: x.expiry_date || null, counted_qty: Number(x.counted_qty) })) };
+    setSaving(true);
+    const ok = await run('save_stocktake', p, auto ? undefined : submit ? 'Đã nộp phiếu kiểm kê, chờ quản lý chốt' : 'Đã lưu tạm, lần sau mở lại phiếu đếm tiếp');
+    setSaving(false);
+    if (!ok) return;
+    for (const l of ls) { if (counts[l.id] !== undefined) sent.current.c[l.id] = counts[l.id]; if (notes[l.id] !== undefined) sent.current.n[l.id] = notes[l.id]; }
+    setSavedAt(new Date());
+    if (submit) { setCounts({}); setNotes({}); setExtra([]); sent.current = { c: {}, n: {} }; st.reload(); }
+    else if (ex.length) { setExtra(es => es.filter(x => !ex.includes(x))); st.reload(); }
   };
+  useEffect(() => {
+    if (!editable || !dirty || busy) return;
+    const t = setTimeout(() => { void save(false, true); }, 2000);
+    return () => clearTimeout(t);
+  });
+  // Còn số chưa lưu mà đóng / tải lại trang thì trình duyệt hỏi lại
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [dirty]);
+  const [unlocking, setUnlocking] = useState(false);
   const action = async (a: string, msg: string) => { if (await run('stocktake_action', { id, action: a }, msg)) st.reload(); };
 
   async function doExport() {
@@ -157,21 +185,23 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
           <button className="btn" onClick={onBack}><ArrowLeft size={16} /> Danh sách</button>
           <DeleteDocButton type="stocktake" id={s.id} label={`phiếu kiểm kê #${s.id}`} onDone={onBack} />
           {has('inv_report_export') && <button className="btn" onClick={doExport}><Download size={16} /> Excel</button>}
-          {editable && <button className="btn" disabled={busy} onClick={() => save(false)}><Save size={16} /> Lưu nháp</button>}
+          {editable && <button className="btn" disabled={busy} onClick={() => save(false)}><Save size={16} /> Lưu tạm</button>}
           {editable && <button className="btn btn-primary" disabled={busy} onClick={() => (counted < lines.length ? setConfirmBlank(true) : save(true))}><Send size={16} /> Nộp phiếu</button>}
           {s.status === 'submitted' && has('inv_stocktake_approve') && canAct(s.branch_id) && <>
             <button className="btn" disabled={busy} onClick={() => action('reopen', 'Đã mở lại phiếu để đếm tiếp')}><Undo2 size={16} /> Trả lại đếm</button>
             <button className="btn btn-success" disabled={busy} onClick={() => action('approve', 'Đã chốt kiểm kê và điều chỉnh tồn')}><CheckCheck size={16} /> Chốt & điều chỉnh tồn</button></>}
           {(s.status === 'draft' || s.status === 'submitted') && has('inv_stocktake_count') && canAct(s.branch_id) &&
             <button className="btn btn-danger" disabled={busy} onClick={() => action('cancel', 'Đã hủy phiếu kiểm kê')}>Hủy phiếu</button>}
+          {s.status === 'approved' && has('inv_stocktake_approve') && canAct(s.branch_id) &&
+            <button className="btn" disabled={busy} onClick={() => setUnlocking(true)}><LockOpen size={16} /> Mở lại để sửa</button>}
         </>} />
-      {s.status === 'submitted' && <div className="notice warning">Có {diffs.length} dòng chênh lệch. Khi chốt, tồn kho sẽ được điều chỉnh bằng <b>(thực đếm − sổ sách lúc tạo phiếu)</b> cho từng lô.</div>}
+      {s.status === 'submitted' && <div className="notice warning">{blanks > 0 && <><b>{blanks} dòng nhân viên để trống khi nộp</b> (đang tính là 0, chốt sẽ đưa tồn về 0). Nếu chưa đếm tới, bấm “Trả lại đếm”. </>}Có {diffs.length} dòng chênh lệch. Khi chốt, tồn kho sẽ được điều chỉnh bằng <b>(thực đếm − sổ sách lúc tạo phiếu)</b> cho từng lô.</div>}
       {s.status === 'approved' && <div className="notice">Đã chốt bởi {s.approved_by_name} lúc {fmtDateTime(s.approved_at)}. Tồn kho đã được điều chỉnh.</div>}
       <section className="panel">
         <div className="toolbar">
           <input className="input" placeholder="Tìm vật tư / số lô…" value={q} onChange={e => setQ(e.target.value)} />
           {editable && <label className="check"><input type="checkbox" checked={showSys} onChange={e => setShowSys(e.target.checked)} /> Hiện số sổ sách</label>}
-          <span className="muted small">Đã đếm {counted}/{lines.length} · lệch {diffs.length}</span>
+          <span className="muted small">Đã đếm {counted}/{lines.length} · lệch {diffs.length}{editable && <> · {saving ? 'Đang lưu…' : dirty ? 'Chưa lưu' : savedAt ? `Đã lưu ${savedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : 'Tự lưu khi gõ'}</>}</span>
         </div>
         {editable && !showSys && <p className="muted small" style={{ marginTop: 0 }}>Đang ẩn số sổ sách để đếm khách quan. Không còn hàng thì nhập 0.</p>}
         {editable && isMobile && filtered.length > 0 && <button className="btn btn-primary" style={{ width: '100%', height: 44, justifyContent: 'center', marginBottom: 10 }}
@@ -245,6 +275,13 @@ function StocktakeDetail({ id, onBack }: { id: number; onBack: () => void }) {
           </Modal>
         );
       })()}
+      {unlocking && <Modal size="narrow" title={`Mở lại phiếu kiểm kê #${s.id}`} onClose={() => setUnlocking(false)} footer={<>
+        <button className="btn" onClick={() => setUnlocking(false)}>Đóng</button>
+        <button className="btn btn-primary" disabled={busy} onClick={async () => { setUnlocking(false); await action('unlock', 'Đã mở lại phiếu, tồn kho đã trả về như trước khi chốt'); }}><LockOpen size={16} /> Mở lại để sửa</button>
+      </>}>
+        <p style={{ marginTop: 0 }}>Dùng khi <b>chốt nhầm</b>. Tồn kho {s.branch_name} sẽ được <b>trả về đúng như trước khi chốt</b>, phiếu quay lại trạng thái “Đang đếm”.</p>
+        <p className="muted small">Các dòng để trống lúc nộp (bị tính 0) sẽ trống lại để đếm tiếp. Sửa xong thì nộp và chốt lại như bình thường. Sổ kho vẫn ghi lại lần chốt nhầm và lần mở lại.</p>
+      </Modal>}
       {confirmBlank && <Modal size="narrow" title="Nộp phiếu kiểm kê" onClose={() => setConfirmBlank(false)} footer={<>
         <button className="btn" onClick={() => setConfirmBlank(false)}>Quay lại đếm tiếp</button>
         <button className="btn btn-primary" disabled={busy} onClick={async () => { setConfirmBlank(false); await save(true); }}><Send size={16} /> Nộp, tính dòng trống là 0</button>

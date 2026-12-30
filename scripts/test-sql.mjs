@@ -123,6 +123,19 @@ await ok('Kiểm kê: tạo → đếm → nộp → chốt điều chỉnh tồ
   await call(U(5), 'stocktake_action', { id: st.id, action: 'approve' });
   const after = await q();
   assert(after === before - 1, `điều chỉnh sai ${before} → ${after}`);
+  // Chốt nhầm → mở lại: tồn trở về như trước khi chốt, dòng để trống lúc nộp trở lại trống
+  await db.query("update stocktake_lines set counted_qty = 0, note = 'Không tìm thấy (để trống khi nộp)' where id = $1", [d.lines.at(-1).id]);
+  assert(await throws(() => call(U(6), 'stocktake_action', { id: st.id, action: 'unlock' })), 'kho không mở lại được');
+  await call(U(5), 'stocktake_action', { id: st.id, action: 'unlock' });
+  assert(await q() === before, 'chưa trả tồn');
+  const d2 = await call(U(6), 'get_stocktake', { id: st.id });
+  assert(d2.status === 'draft' && d2.lines.at(-1).counted_qty == null && Number(d2.lines[0].counted_qty) === Number(l0.system_qty) - 1, 'trạng thái / số đếm sau mở lại');
+  await call(U(6), 'save_stocktake', { id: st.id, lines: [{ id: l0.id, counted_qty: Number(l0.system_qty) - 2 }], submit: true });
+  await call(U(1), 'stocktake_action', { id: st.id, action: 'approve' });
+  assert(await q() === before - 2, 'chốt lại sai');
+  await call(U(1), 'stocktake_action', { id: st.id, action: 'unlock' });
+  assert(await q() === before, 'mở lại lần 2 chưa trả đúng');
+  await call(U(1), 'save_stocktake', { id: st.id, submit: true }); await call(U(1), 'stocktake_action', { id: st.id, action: 'approve' });
 });
 
 await ok('Đổi tên / đơn vị vật tư (BGĐ)', async () => {

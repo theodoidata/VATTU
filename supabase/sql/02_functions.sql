@@ -1490,6 +1490,8 @@ declare
   v_action text := p->>'action';
   v_delta numeric;
   v_lot stock_lots;
+  r     record;
+  v_have numeric;
 begin
   select * into s from stocktakes where id = (p->>'id')::bigint for update;
   if s.id is null then raise exception 'Không tìm thấy phiếu kiểm kê.'; end if;
@@ -1519,6 +1521,40 @@ begin
     perform app.require('inv_stocktake_approve');
     if s.status <> 'submitted' then raise exception 'Chỉ mở lại được phiếu đã nộp.'; end if;
     update stocktakes set status = 'draft', submitted_by = null, submitted_at = null where id = s.id;
+  elsif v_action = 'unlock' then
+    -- Quản lý / BGĐ chốt nhầm: trả tồn về đúng như trước khi chốt rồi mở lại để đếm tiếp
+    perform app.require('inv_stocktake_approve');
+    if s.status <> 'approved' then raise exception 'Chỉ mở lại được phiếu đã chốt.'; end if;
+    if exists (select 1 from stocktakes where branch_id = s.branch_id and id <> s.id and status in ('draft', 'submitted')) then
+      raise exception 'Chi nhánh đang có phiếu kiểm kê khác chưa chốt. Hãy hoàn tất hoặc hủy phiếu đó trước.';
+    end if;
+    if exists (select 1 from stocktakes where branch_id = s.branch_id and id <> s.id and status = 'approved' and approved_at > s.approved_at) then
+      raise exception 'Đã có phiếu kiểm kê chốt sau phiếu này, không mở lại được.';
+    end if;
+    for r in select m.lot_id, m.item_id, sum(m.qty_change) net
+               from movements m where m.doc_type = 'stocktake' and m.doc_id = s.id and m.lot_id is not null
+              group by 1, 2 having sum(m.qty_change) > 0 loop
+      select qty into v_have from stock_lots where id = r.lot_id for update;
+      if coalesce(v_have, 0) < r.net then
+        raise exception '% chỉ còn % (phần kiểm kê cộng thêm đã được xuất dùng / chuyển đi), không mở lại được.',
+          app.item_label(r.item_id), app.fmt(coalesce(v_have, 0));
+      end if;
+    end loop;
+    for r in select m.lot_id, m.item_id, l.lot_no, l.expiry_date, sum(m.qty_change) net
+               from movements m join stock_lots l on l.id = m.lot_id
+              where m.doc_type = 'stocktake' and m.doc_id = s.id
+              group by 1, 2, 3, 4 having sum(m.qty_change) <> 0 loop
+      update stock_lots set qty = qty - r.net where id = r.lot_id;
+      insert into movements (movement_date, branch_id, item_id, lot_id, lot_no, expiry_date,
+                             qty_change, kind, reason, doc_type, doc_id, user_id)
+      values (app.today(), s.branch_id, r.item_id, r.lot_id, r.lot_no, r.expiry_date,
+              -r.net, 'void', 'Mở lại kiểm kê #' || s.id || ' (chốt nhầm)', 'stocktake', s.id, me.id);
+    end loop;
+    -- Dòng để trống lúc nộp (tự tính 0) trở lại ô trống để đếm tiếp
+    update stocktake_lines set counted_qty = null, note = null
+     where stocktake_id = s.id and note = 'Không tìm thấy (để trống khi nộp)';
+    update stocktakes set status = 'draft', submitted_by = null, submitted_at = null,
+           approved_by = null, approved_at = null where id = s.id;
   elsif v_action = 'cancel' then
     perform app.require('inv_stocktake_count');
     if s.status not in ('draft', 'submitted') then raise exception 'Phiếu đã chốt, không hủy được.'; end if;
